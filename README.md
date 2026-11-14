@@ -12,13 +12,22 @@ Built for developers who run long AI coding sessions, SSH connections or builds 
 
 Requires macOS 11+ and the Xcode Command Line Tools (`xcode-select --install`).
 
+### Homebrew
+
+```bash
+brew install antonitz/tap/double-espresso
+double-espresso-setup
+```
+
+### From source
+
 ```bash
 git clone https://github.com/antonitz/double-espresso.git
 cd double-espresso
 ./install.sh
 ```
 
-`install.sh` asks for your password once to install a sudoers rule (see [Security](#security)).
+Setup asks for your password once to install a sudoers rule (see [Security](#security)).
 
 ## Use
 
