@@ -10,7 +10,7 @@ swiftc -o "$T" Sources/Core.swift Tests/main.swift
 APP="build/Double Espresso.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O -o "$APP/Contents/MacOS/DoubleEspresso" Sources/Core.swift Sources/main.swift
+swiftc -O -o "$APP/Contents/MacOS/DoubleEspresso" Sources/Core.swift Sources/Icon.swift Sources/main.swift
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -19,7 +19,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key><string>io.github.antonitz.double-espresso</string>
   <key>CFBundleName</key><string>Double Espresso</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleShortVersionString</key><string>1.1.0</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>

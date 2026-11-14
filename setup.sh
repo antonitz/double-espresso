@@ -14,4 +14,4 @@ rm -f "$RULE"
 osascript -e 'tell application "System Events" to delete login item "Double Espresso"' >/dev/null 2>&1 || true
 osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"$APP\", hidden:false}" >/dev/null
 open "$APP"
-echo "Done. Look for the moon icon in your menu bar."
+echo "Done. Look for the espresso cup in your menu bar."

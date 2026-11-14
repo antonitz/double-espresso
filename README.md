@@ -33,8 +33,8 @@ Setup asks for your password once to install a sudoers rule (see [Security](#sec
 
 | Icon | Meaning |
 |---|---|
-| 🌙 moon | Normal: closing the lid sleeps the Mac |
-| ☕ cup | Double Espresso: the Mac stays awake with the lid closed |
+| ☕ cup, no steam | Normal: closing the lid sleeps the Mac |
+| ☕ cup with rising steam | Double Espresso: the Mac stays awake with the lid closed |
 
 - **Left-click** to toggle.
 - **Right-click** to quit.
@@ -70,6 +70,7 @@ This restores normal sleep and removes the app, the login item and the sudoers r
 ```
 
 - `Sources/Core.swift`: pure logic (parsing `pmset`, the battery cutoff)
+- `Sources/Icon.swift`: the espresso cup icon and its steam
 - `Sources/main.swift`: the menu bar app
 - `Tests/main.swift`: tests
 

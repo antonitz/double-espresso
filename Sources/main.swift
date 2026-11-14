@@ -44,13 +44,22 @@ final class App: NSObject, NSApplicationDelegate {
     refresh()
   }
 
+  var steam: CGFloat = -1
+  var animation: Timer?
+
   func refresh() {
     let on = readEnabled()
-    let img = NSImage(systemSymbolName: on ? "cup.and.saucer.fill" : "moon.zzz",
-                      accessibilityDescription: on ? "Awake with lid closed" : "Normal sleep")
-    img?.isTemplate = true
-    item.button?.image = img
     item.button?.toolTip = on ? "Lid closed: stays awake (click to turn off)" : "Lid closed: sleeps (click to keep awake)"
+    item.button?.setAccessibilityLabel(on ? "Double Espresso on" : "Double Espresso off")
+    let target: CGFloat = on ? 1 : 0
+    guard steam >= 0 else { steam = target; item.button?.image = espressoIcon(steam); return }
+    animation?.invalidate()
+    animation = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] t in
+      guard let self else { return t.invalidate() }
+      steam += (target > steam ? 1 : -1) / 15
+      if abs(steam - target) < 0.05 { steam = target; t.invalidate() }
+      item.button?.image = espressoIcon(steam)
+    }
   }
 
   @objc func clicked() {
