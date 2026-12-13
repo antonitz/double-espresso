@@ -21,6 +21,12 @@ hook() { printf '%s' "$1" | HOME="$T" sh "$ROOT/Sources/hook.sh" "$2"; }
 hook '{"session_id":"abc-123","hook_event_name":"Stop"}' start
 [ -f "$A/abc-123" ] || fail hook_start; ok hook_start
 
+hook '{"session_id":"abc-123","cwd":"/Users/x/My Proj"}' start
+[ "$(cat "$A/abc-123")" = "/Users/x/My Proj" ] || fail hook_cwd; ok hook_cwd
+b1=$(stat -f %B "$A/abc-123"); sleep 1
+hook '{"session_id":"abc-123","cwd":"/Users/x/Other"}' start
+[ "$(stat -f %B "$A/abc-123")" = "$b1" ] && [ "$(cat "$A/abc-123")" = "/Users/x/Other" ] || fail hook_keeps_birth; ok hook_keeps_birth
+
 hook '{"session_id":"abc-123","hook_event_name":"Stop"}' stop
 [ ! -e "$A/abc-123" ] || fail hook_stop; ok hook_stop
 

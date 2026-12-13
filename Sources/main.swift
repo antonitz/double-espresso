@@ -104,7 +104,7 @@ final class App: NSObject, NSApplicationDelegate {
     FileManager.default.createFile(atPath: stateDir + "/heartbeat", contents: nil)
     let b = battery()
     let hot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
-    let d = decide(mode, b.onBattery, b.percent, hot, workingCount())
+    let d = decide(mode, b.onBattery, b.percent, hot, workingCount(), false)
     mode = d.mode
     if d.block != readEnabled() { setEnabled(d.block) }
     status = d.status

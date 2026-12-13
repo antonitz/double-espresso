@@ -15,18 +15,58 @@ struct Decision: Equatable {
   let block: Bool
   let mode: Mode
   let status: String
+  var detail: String = ""
 }
 
-let decide = { (mode: Mode, onBattery: Bool, percent: Int, hot: Bool, working: Int) -> Decision in
-  if mode == .off { return Decision(block: false, mode: .off, status: "Off") }
-  if onBattery && percent < batteryCutoff {
-    return Decision(block: false, mode: .off, status: "Turned off: battery below \(batteryCutoff)%")
+let batteryOffDecision = Decision(
+  block: false, mode: .off, status: "Turned off: battery below \(batteryCutoff)%",
+  detail: "Plug in, then turn it back on.")
+
+let decide = { (mode: Mode, onBattery: Bool, percent: Int, hot: Bool, working: Int, batteryOff: Bool) -> Decision in
+  if mode == .off {
+    if batteryOff { return batteryOffDecision }
+    return Decision(block: false, mode: .off, status: "Off", detail: "Closing the lid puts the Mac to sleep.")
   }
-  if hot { return Decision(block: false, mode: mode, status: "Paused: Mac is hot") }
-  if mode == .always { return Decision(block: true, mode: .always, status: "Awake with lid closed") }
-  if working == 0 { return Decision(block: false, mode: .agents, status: "Waiting for Claude Code") }
+  if onBattery && percent < batteryCutoff { return batteryOffDecision }
+  if hot {
+    return Decision(block: false, mode: mode, status: "Paused: Mac is hot", detail: "The Mac can sleep. It resumes when it cools down.")
+  }
+  if mode == .always {
+    return Decision(block: true, mode: .always, status: "Awake with lid closed", detail: "The Mac stays awake with the lid closed.")
+  }
+  if working == 0 {
+    return Decision(block: false, mode: .agents, status: "Waiting for Claude Code", detail: "The Mac can sleep. It stays awake while a session is working.")
+  }
   let label = working == 1 ? "1 session" : "\(working) sessions"
-  return Decision(block: true, mode: .agents, status: "Claude Code: \(label) working")
+  return Decision(
+    block: true, mode: .agents, status: "Claude Code: \(label) working",
+    detail: "The Mac stays awake with the lid closed until they finish.")
+}
+
+let sessionName = { (cwd: String) -> String in
+  let name = (cwd as NSString).lastPathComponent
+  return name.isEmpty || name == "/" ? "Claude Code session" : name
+}
+
+let durationText = { (seconds: TimeInterval) -> String in
+  if seconds < 60 { return "just now" }
+  let minutes = Int(seconds / 60)
+  if minutes < 60 { return "\(minutes) min" }
+  let rest = minutes % 60
+  return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
+}
+
+let heatText = { (state: ProcessInfo.ThermalState) -> String in
+  switch state {
+  case .nominal: return "Normal temperature"
+  case .fair: return "Mac is warm"
+  case .serious, .critical: return "Paused: Mac is hot"
+  @unknown default: return "Normal temperature"
+  }
+}
+
+let batteryText = { (onBattery: Bool, percent: Int) -> String in
+  onBattery ? "\(percent)% on battery \u{00B7} turns off below \(batteryCutoff)%" : "\(percent)% \u{00B7} charging"
 }
 
 let sessionMaxAge: TimeInterval = 1800
