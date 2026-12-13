@@ -40,7 +40,8 @@ final class App: NSObject, NSApplicationDelegate {
 
   func tick() {
     let b = battery()
-    if shouldAutoDisable(readEnabled(), b.onBattery, b.percent) { setEnabled(false) }
+    let d = decide(readEnabled() ? .always : .off, b.onBattery, b.percent, false, 0)
+    if !d.block && readEnabled() { setEnabled(false) }
     refresh()
   }
 
