@@ -128,4 +128,12 @@ precondition(parseSettings("{".data(using: .utf8)) == nil)
 precondition(parseSettings("[]".data(using: .utf8)) == nil)
 precondition(parseSettings("{\"a\":1}".data(using: .utf8))!["a"] as? Int == 1)
 
+let t0 = Date(timeIntervalSince1970: 1_000_000)
+precondition(timerExpired(t0, t0))
+precondition(timerExpired(t0, t0.addingTimeInterval(1)))
+precondition(!timerExpired(t0, t0.addingTimeInterval(-1)))
+precondition(!timerExpired(nil, t0))
+precondition(timerDetail(t0.addingTimeInterval(4800), t0, "6:40 PM") == "Sleeps again in 1 h 20 min (at 6:40 PM).")
+precondition(timerDetail(t0.addingTimeInterval(30), t0, "6:40 PM") == "Sleeps again in less than a minute (at 6:40 PM).")
+
 print("All tests passed")

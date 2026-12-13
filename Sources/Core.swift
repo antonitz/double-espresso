@@ -72,6 +72,15 @@ let durationText = { (seconds: TimeInterval) -> String in
   return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
 }
 
+let timerExpired = { (until: Date?, now: Date) -> Bool in
+  until.map { now >= $0 } ?? false
+}
+
+let timerDetail = { (until: Date, now: Date, clock: String) -> String in
+  let left = until.timeIntervalSince(now)
+  return "Sleeps again in \(left < 60 ? "less than a minute" : durationText(left)) (at \(clock))."
+}
+
 let workingText = { (age: TimeInterval) -> String in
   let duration = durationText(age)
   return duration == "just now" ? "working \u{00B7} just now" : "working \(duration)"

@@ -10,7 +10,9 @@ final class PanelModel: ObservableObject {
   @Published var charging = false
   @Published var percent = 100
   @Published var thermal: ProcessInfo.ThermalState = .nominal
+  @Published var alwaysFor = 0
   var setMode: (Mode) -> Void = { _ in }
+  var setTimer: (Int) -> Void = { _ in }
   var quit: () -> Void = {}
 
   var batteryLine: String { batteryText(onBattery, charging, percent) }
@@ -153,8 +155,24 @@ struct PanelView: View {
     VStack(alignment: .leading, spacing: 2) {
       Caption(text: "Keep awake").padding(.bottom, 2)
       modeRow(.always, "Always", "Stays awake until you turn it off")
+      if model.lastOn == .always { timerPicker }
       modeRow(.agents, "While Claude Code is working", "Sleeps once every session is done")
     }
+  }
+
+  private var timerPicker: some View {
+    Picker("Keep awake for", selection: Binding(get: { model.alwaysFor }, set: { model.setTimer($0) })) {
+      Text("Until I turn it off").tag(0)
+      Text("1 hour").tag(60)
+      Text("2 hours").tag(120)
+      Text("4 hours").tag(240)
+      Text("8 hours").tag(480)
+    }
+    .pickerStyle(MenuPickerStyle())
+    .labelsHidden()
+    .fixedSize()
+    .accessibilityLabel("Keep awake for")
+    .padding(.leading, 36)
   }
 
   private func modeRow(_ mode: Mode, _ title: String, _ detail: String) -> some View {

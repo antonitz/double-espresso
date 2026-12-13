@@ -44,6 +44,12 @@ let run = { (args: [String]) -> String in
   return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
 }
 
+let clock = { (date: Date) -> String in
+  let f = DateFormatter()
+  f.timeStyle = .short
+  return f.string(from: date)
+}
+
 let readEnabled = { () -> Bool in isSleepDisabled(run(["/usr/bin/pmset", "-g"])) }
 let setEnabled = { (on: Bool) -> Void in
   _ = run(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"])
@@ -85,12 +91,21 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     didSet { if batteryOff != oldValue { defaults.set(batteryOff, forKey: "batteryOff") } }
   }
 
+  lazy var alwaysUntil: Date? = defaults.object(forKey: "alwaysUntil") as? Date {
+    didSet { if alwaysUntil != oldValue { defaults.set(alwaysUntil, forKey: "alwaysUntil") } }
+  }
+
+  lazy var alwaysFor: Int = defaults.integer(forKey: "alwaysFor") {
+    didSet { if alwaysFor != oldValue { defaults.set(alwaysFor, forKey: "alwaysFor") } }
+  }
+
   func applicationDidFinishLaunching(_: Notification) {
     activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Keep checking agent activity")
     item.button?.target = self
     item.button?.action = #selector(clicked)
     item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
     model.setMode = { [weak self] in self?.setMode($0) }
+    model.setTimer = { [weak self] in self?.setTimer($0) }
     model.quit = { NSApp.terminate(nil) }
     popover.behavior = .transient
     popover.delegate = self
@@ -131,16 +146,21 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let thermal = ProcessInfo.processInfo.thermalState
     let hot = [.serious, .critical].contains(thermal)
     let working = sessions()
+    if mode == .always && timerExpired(alwaysUntil, Date()) { mode = .off }
     let wanted = decide(mode, b.onBattery, b.percent, hot, working.count, batteryOff)
     batteryOff = nextBatteryOff(mode, wanted.mode, batteryOff, false)
     mode = wanted.mode
+    if mode != .always { alwaysUntil = nil; alwaysFor = 0 }
     var actual = readEnabled()
     if wanted.block != actual && Date().timeIntervalSince(applyFailed) >= 60 {
       setEnabled(wanted.block)
       actual = readEnabled()
       applyFailed = actual == wanted.block ? .distantPast : Date()
     }
-    let d = applied(wanted, actual)
+    var d = applied(wanted, actual)
+    if let until = alwaysUntil, d == wanted, d.block {
+      d = Decision(block: true, mode: d.mode, status: d.status, detail: timerDetail(until, Date(), clock(until)))
+    }
     status = d.status
     level = CGFloat(steamLevel(mode, d.block))
     model.mode = mode
@@ -152,6 +172,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.charging = b.charging
     model.percent = b.percent
     model.thermal = thermal
+    model.alwaysFor = alwaysFor
     DispatchQueue.main.async { [self] in fitPopover() }
     refresh()
   }
@@ -234,6 +255,12 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     mode = new
     applyFailed = .distantPast
     tick()
+  }
+
+  func setTimer(_ minutes: Int) {
+    alwaysFor = minutes
+    alwaysUntil = minutes == 0 ? nil : Date().addingTimeInterval(TimeInterval(minutes * 60))
+    if mode == .always { tick() } else { setMode(.always) }
   }
 
   func fitPopover() {
