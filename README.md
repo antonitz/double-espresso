@@ -42,10 +42,27 @@ Click the cup (either button) to open the panel. Click outside it or press Esc t
 - **Top:** the switch turns keeping awake on or off. Below it, what is happening now and what closing the lid will do, for example "2 sessions working".
 - **Keep awake:** pick how it stays awake. Picking one while the switch is off also turns it on.
   - **Always:** stays awake until you turn it off.
-  - **While an agent is working:** the Mac stays awake only while a Claude Code or Codex session is working, then sleeps as normal. The first time you pick it, a dialog asks before adding 4 small hooks to `~/.claude/settings.json` (a backup is saved as `settings.json.double-espresso-backup`).
-- **Agents** (only in that mode): each working session by project folder, which agent it is, and how long it has been working. "No agents working" when there are none. If Codex is installed (`~/.codex` exists) but not connected, a "Codex · Connect…" row adds 5 small hooks to `~/.codex/hooks.json` after you confirm (backup: `hooks.json.double-espresso-backup`). Codex asks you to trust them the next time it starts. Your other Codex hooks and `config.toml` are left alone. A "· Update…" row appears if some hooks are missing.
+  - **While an agent is working:** the Mac stays awake only while a Claude Code or Codex session is working, then sleeps as normal. The first time you pick it, a dialog asks before adding 5 small hooks to `~/.claude/settings.json` (a backup is saved as `settings.json.double-espresso-backup`).
+- **Agents** (only in that mode): each working session by project folder, which agent it is, and how long it has been working. "No agents working" when there are none. If Codex is installed (`~/.codex` exists) but not connected, a "Codex · Connect…" row adds 6 small hooks to `~/.codex/hooks.json` after you confirm (backup: `hooks.json.double-espresso-backup`). Codex asks you to trust them the next time it starts. Your other Codex hooks and `config.toml` are left alone. A "· Update…" row appears if some hooks are missing.
+- **Phone alerts:** off by default. See [Phone alerts](#phone-alerts).
 - **Battery and temperature:** the battery level and the cutoff (hidden on Macs without a battery), and whether the Mac is warm or too hot.
 - **Quit Double Espresso** (⌘Q): sleep goes back to normal.
+
+## Phone alerts
+
+Turn on "Send alerts to my phone" in the panel to get a push notification through [ntfy](https://ntfy.sh) when:
+
+- all agents are done (in "While an agent is working" mode);
+- Claude Code or Codex needs your input (this uses one extra hook per agent);
+- Double Espresso paused because the Mac is hot;
+- it turned itself off because the battery is below 15%;
+- an "Always" timer ended.
+
+The first time, a dialog shows a random topic (`de-` plus 26 letters and digits). Install the free ntfy app on your phone and subscribe to it. The topic is kept in your login keychain and is never logged. Anyone who knows the topic can read your alerts, so don't share it. "Copy topic" in the panel copies it again, and "Send test" sends a test alert.
+
+Alerts only say which agent and which folder, never code or prompts. They are sent over HTTPS to `https://ntfy.sh`. To use your own ntfy server: `defaults write io.github.antonitz.double-espresso ntfyServer https://ntfy.example.com` (https only). If an alert can't be sent, the panel says "Last alert didn't send".
+
+To turn it off, switch it off in the panel. The topic is kept, so turning it on again needs no new setup. `./uninstall.sh` deletes it.
 
 ## Safety
 
@@ -70,7 +87,7 @@ Setup also installs a watchdog that runs as root:
 - Every 30 seconds it checks whether sleep is disabled. If it is, and `~/.double-espresso/heartbeat` hasn't been touched for 90 seconds, it runs `pmset -a disablesleep 0`.
 - It only reads the file's modification time. It never reads the file's contents or runs anything from your home folder.
 
-Claude Code hooks (`~/.claude/settings.json`) and Codex hooks (`~/.codex/hooks.json`) are added only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/`; each marker holds the session's project folder path, readable only by you. `./uninstall.sh` removes them from both files (other hooks are left alone).
+Claude Code hooks (`~/.claude/settings.json`) and Codex hooks (`~/.codex/hooks.json`) are added only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/` and `~/.double-espresso/asks/`; each marker holds the session's project folder path, readable only by you. `./uninstall.sh` removes them from both files (other hooks are left alone).
 
 ## Uninstall
 

@@ -172,7 +172,7 @@ let claudeHooks = HookTarget(
   name: "Claude Code", path: "/.claude/settings.json", arg: "", note: "",
   entries: [
     ("UserPromptSubmit", nil, "start", nil), ("PreToolUse", "*", "start", nil),
-    ("Stop", nil, "stop", nil), ("SessionEnd", nil, "stop", nil),
+    ("Stop", nil, "stop", nil), ("SessionEnd", nil, "stop", nil), ("Notification", nil, "ask", nil),
   ])
 
 let codexHooks = HookTarget(
@@ -180,6 +180,7 @@ let codexHooks = HookTarget(
   entries: [
     ("UserPromptSubmit", nil, "start", 5), ("PreToolUse", nil, "start", 5),
     ("Stop", nil, "stop", 5), ("Interrupt", nil, "stop", 3), ("SessionEnd", nil, "stop", 5),
+    ("PermissionRequest", nil, "ask", 5),
   ])
 
 enum HookState { case none, partial, complete }
@@ -228,4 +229,68 @@ let hookedSettings = { (settings: [String: Any], hookPath: String, target: HookT
   guard let out = settingsData(addingHooks(settings, hookPath, target)),
         String(decoding: out, as: UTF8.self).contains(hookMarker) else { return nil }
   return out
+}
+
+struct Alert: Equatable {
+  let title: String
+  let body: String
+  let priority: Int
+  let tags: String
+}
+
+struct AlertState: Equatable {
+  let mode: Mode
+  let working: Int
+  let pausedHot: Bool
+  let batteryOff: Bool
+  let timerEnded: Bool
+}
+
+let alerts = { (before: AlertState?, after: AlertState) -> [Alert] in
+  guard let before = before else { return [] }
+  var result: [Alert] = []
+  if before.mode == .agents && after.mode == .agents && before.working > 0 && after.working == 0 {
+    result.append(Alert(title: "All agents are done", body: "Your Mac can sleep now.", priority: 3, tags: "white_check_mark"))
+  }
+  if !before.pausedHot && after.pausedHot {
+    result.append(Alert(title: "Paused: your Mac is hot", body: "Double Espresso let the Mac sleep until it cools down.", priority: 4, tags: "fire"))
+  }
+  if !before.batteryOff && after.batteryOff {
+    result.append(Alert(title: "Turned off: battery below \(batteryCutoff)%", body: "Plug in, then turn it back on.", priority: 4, tags: "battery"))
+  }
+  if after.timerEnded {
+    result.append(Alert(title: "Timer ended", body: "Your Mac can sleep now.", priority: 3, tags: "alarm_clock"))
+  }
+  return result
+}
+
+let askAlert = { (id: String, cwd: String) -> Alert in
+  let agent = id.hasPrefix("codex-") ? "Codex" : "Claude Code"
+  return Alert(title: "\(agent) needs your input", body: "In \(sessionName(cwd.trimmingCharacters(in: .whitespacesAndNewlines))).", priority: 4, tags: "raising_hand")
+}
+
+let ntfyTopic = { (bytes: [UInt8]) -> String in
+  let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
+  var out = "de-"
+  var buffer = 0
+  var bits = 0
+  for byte in bytes {
+    buffer = (buffer << 8) | Int(byte)
+    bits += 8
+    while bits >= 5 {
+      out.append(alphabet[(buffer >> (bits - 5)) & 31])
+      bits -= 5
+    }
+    buffer &= (1 << bits) - 1
+  }
+  if bits > 0 { out.append(alphabet[(buffer << (5 - bits)) & 31]) }
+  return out
+}
+
+let alertURL = { (server: String, topic: String) -> URL? in
+  var base = server
+  while base.hasSuffix("/") { base.removeLast() }
+  guard let url = URL(string: base + "/" + topic), url.scheme?.lowercased() == "https",
+        !(url.host ?? "").isEmpty else { return nil }
+  return url
 }

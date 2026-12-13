@@ -42,6 +42,8 @@ enum Snapshot {
       ("hot", state(.always) { $0.thermal = .serious }),
       ("off-hot", state(.off) { $0.thermal = .serious }),
       ("battery-off", state(.off) { $0.lastOn = .agents; $0.percent = 12 }),
+      ("alerts-on", state(.agents) { $0.alertsOn = true }),
+      ("alerts-error", state(.always) { $0.alertsOn = true; $0.alertError = "Last alert didn't send" }),
       ("no-battery", state(.always) { $0.hasBattery = false; $0.thermal = .fair }),
     ]
     let failed = state(.always) { $0.onBattery = false; $0.percent = 100 }

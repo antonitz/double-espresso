@@ -21,6 +21,7 @@ osascript -e 'tell application "System Events" to delete login item "Double Espr
 rm -rf "$HOME/Applications/Double Espresso.app" "$HOME/.double-espresso"
 brew uninstall double-espresso >/dev/null 2>&1 || true
 sudo rm -f /etc/sudoers.d/double-espresso
+security delete-generic-password -s io.github.antonitz.double-espresso.ntfy >/dev/null 2>&1 || true
 if [ "$HOOKS_REMOVED" = 0 ]; then
   for F in .claude/settings.json .codex/hooks.json; do
     if grep -qs '/.double-espresso/hook.sh' "$HOME/$F"; then

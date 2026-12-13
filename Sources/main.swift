@@ -56,6 +56,26 @@ let run = { (args: [String]) -> String in
   return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
 }
 
+let ntfyService = "io.github.antonitz.double-espresso.ntfy"
+let keychainQuery = { () -> [String: Any] in
+  [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: ntfyService, kSecAttrAccount as String: "topic"]
+}
+
+let storedTopic = { () -> String? in
+  var query = keychainQuery()
+  query[kSecReturnData as String] = true
+  query[kSecMatchLimit as String] = kSecMatchLimitOne
+  var item: CFTypeRef?
+  guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+  return String(data: data, encoding: .utf8)
+}
+
+let saveTopic = { (topic: String) -> Bool in
+  var query = keychainQuery()
+  query[kSecValueData as String] = Data(topic.utf8)
+  return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+}
+
 let clock = { (date: Date) -> String in
   let f = DateFormatter()
   f.timeStyle = .short
@@ -77,6 +97,8 @@ let battery = { () -> (present: Bool, onBattery: Bool, charging: Bool, percent: 
   return (true, d[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue,
           d[kIOPSIsChargingKey] as? Bool ?? false, d[kIOPSCurrentCapacityKey] as? Int ?? 100)
 }
+
+let testAlert = Alert(title: "Double Espresso", body: "Phone alerts are on.", priority: 3, tags: "coffee")
 
 final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -107,6 +129,12 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     didSet { if alwaysUntil != oldValue { defaults.set(alwaysUntil, forKey: "alwaysUntil") } }
   }
 
+  lazy var alertsOn: Bool = defaults.bool(forKey: "alertsOn") {
+    didSet { if alertsOn != oldValue { defaults.set(alertsOn, forKey: "alertsOn") } }
+  }
+
+  var lastAlertState: AlertState?
+
   lazy var alwaysFor: Int = defaults.integer(forKey: "alwaysFor") {
     didSet { if alwaysFor != oldValue { defaults.set(alwaysFor, forKey: "alwaysFor") } }
   }
@@ -123,6 +151,9 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       _ = hooksReady(target)
       tick()
     }
+    model.setAlerts = { [weak self] in self?.setAlerts($0) }
+    model.copyTopic = { [weak self] in self?.copyTopic() }
+    model.sendTest = { [weak self] in self?.send(testAlert) }
     model.quit = { NSApp.terminate(nil) }
     popover.behavior = .transient
     popover.delegate = self
@@ -152,6 +183,60 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     return result.rows
   }
 
+  func asks() -> [Alert] {
+    let fm = FileManager.default
+    let dir = stateDir + "/asks"
+    return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).map { name in
+      let path = dir + "/" + name
+      let cwd = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+      try? fm.removeItem(atPath: path)
+      return askAlert(name, cwd)
+    }
+  }
+
+  func send(_ alert: Alert) {
+    guard let topic = storedTopic() else { return }
+    guard let url = alertURL(defaults.string(forKey: "ntfyServer") ?? "https://ntfy.sh", topic) else {
+      model.alertError = "Alert server must use https"
+      return
+    }
+    var request = URLRequest(url: url, timeoutInterval: 10)
+    request.httpMethod = "POST"
+    request.setValue(alert.title, forHTTPHeaderField: "Title")
+    request.setValue(String(alert.priority), forHTTPHeaderField: "Priority")
+    request.setValue(alert.tags, forHTTPHeaderField: "Tags")
+    request.httpBody = Data(alert.body.utf8)
+    URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+      let sent = error == nil && (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true
+      DispatchQueue.main.async { self?.model.alertError = sent ? nil : "Last alert didn't send" }
+    }.resume()
+  }
+
+  func setAlerts(_ on: Bool) {
+    defer { tick() }
+    guard on else { alertsOn = false; return }
+    if storedTopic() != nil { alertsOn = true; return }
+    var bytes = [UInt8](repeating: 0, count: 16)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
+    let topic = ntfyTopic(bytes)
+    guard alert("Turn on phone alerts?",
+                "Install the free ntfy app on your phone and subscribe to this topic:\n\n\(topic)\n\nAnyone who knows the topic can read your alerts. Alerts only say which agent and folder, never code or prompts.",
+                buttons: ["Copy topic & turn on", "Cancel"]) else { return }
+    guard saveTopic(topic) else {
+      _ = alert("Couldn't turn on phone alerts", "The topic couldn't be saved to your keychain.")
+      return
+    }
+    copyTopic()
+    alertsOn = true
+    send(testAlert)
+  }
+
+  func copyTopic() {
+    guard let topic = storedTopic() else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(topic, forType: .string)
+  }
+
   var steam: CGFloat = -1
   var animation: Timer?
   var level: CGFloat = 0
@@ -163,7 +248,8 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let thermal = ProcessInfo.processInfo.thermalState
     let hot = [.serious, .critical].contains(thermal)
     let working = sessions()
-    if mode == .always && timerExpired(alwaysUntil, Date()) { mode = .off }
+    var timerEnded = false
+    if mode == .always && timerExpired(alwaysUntil, Date()) { mode = .off; timerEnded = true }
     let wanted = decide(mode, b.onBattery, b.percent, hot, working.count, batteryOff)
     batteryOff = nextBatteryOff(mode, wanted.mode, batteryOff, false)
     mode = wanted.mode
@@ -179,6 +265,10 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       d = Decision(block: true, mode: d.mode, status: d.status, detail: timerDetail(until, Date(), clock(until)))
     }
     status = d.status
+    let state = AlertState(mode: mode, working: working.count, pausedHot: wanted.status == "Paused: Mac is hot", batteryOff: batteryOff, timerEnded: timerEnded)
+    let pending = alerts(lastAlertState, state) + asks()
+    lastAlertState = state
+    if alertsOn { pending.forEach(send) }
     level = CGFloat(steamLevel(mode, d.block))
     model.mode = mode
     model.lastOn = lastOn
@@ -194,6 +284,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.percent = b.percent
     model.thermal = thermal
     model.alwaysFor = alwaysFor
+    model.alertsOn = alertsOn
     DispatchQueue.main.async { [self] in fitPopover() }
     refresh()
   }
@@ -259,7 +350,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     if first.out == nil { return true }
     let file = settingsFile(hookTarget).lastPathComponent
     guard alert("\(first.partial ? "Update" : "Add") \(hookTarget.name) hooks?",
-                "This adds \(hookTarget.entries.count) small hooks to \(path) so Double Espresso can tell when \(hookTarget.name) is working.\(hookTarget.note) A backup is saved as \(file).double-espresso-backup.",
+                "This adds \(hookTarget.entries.count) small hooks to \(path) so Double Espresso can tell when \(hookTarget.name) is working or needs you.\(hookTarget.note) A backup is saved as \(file).double-espresso-backup.",
                 buttons: [first.partial ? "Update hooks" : "Add hooks", "Cancel"]) else { return false }
     guard let fresh = read() else { return false }
     guard let out = fresh.out else { return true }

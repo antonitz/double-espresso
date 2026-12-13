@@ -18,9 +18,14 @@ final class PanelModel: ObservableObject {
   @Published var percent = 100
   @Published var thermal: ProcessInfo.ThermalState = .nominal
   @Published var alwaysFor = 0
+  @Published var alertsOn = false
+  @Published var alertError: String?
   var setMode: (Mode) -> Void = { _ in }
   var setTimer: (Int) -> Void = { _ in }
   var connect: (String) -> Void = { _ in }
+  var setAlerts: (Bool) -> Void = { _ in }
+  var copyTopic: () -> Void = {}
+  var sendTest: () -> Void = {}
   var quit: () -> Void = {}
 
   var batteryLine: String { batteryText(onBattery, charging, percent) }
@@ -116,6 +121,8 @@ struct PanelView: View {
         Divider().padding(.horizontal, 8)
         sessions.padding(.vertical, 8)
       }
+      Divider().padding(.horizontal, 8)
+      phoneAlerts.padding(.vertical, 8)
       Divider().padding(.horizontal, 8)
       conditions.padding(.vertical, 10)
       Divider().padding(.horizontal, 8)
@@ -263,6 +270,47 @@ struct PanelView: View {
         .accessibilityLabel("\(verb) \(hook.name) hooks")
       }
     }
+  }
+
+  private var phoneAlerts: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Caption(text: "Phone alerts").padding(.bottom, 2)
+      HStack {
+        Text("Send alerts to my phone")
+          .font(.system(size: 13))
+        Spacer(minLength: 8)
+        Toggle("", isOn: Binding(get: { model.alertsOn }, set: { model.setAlerts($0) }))
+          .toggleStyle(SwitchToggleStyle())
+          .labelsHidden()
+          .accessibilityLabel("Send alerts to my phone")
+      }
+      .padding(.horizontal, 8)
+      .frame(minHeight: 28)
+      if model.alertsOn {
+        HStack(spacing: 4) {
+          Text("Via ntfy")
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+            .padding(.leading, 8)
+          Spacer(minLength: 8)
+          smallButton("Copy topic", model.copyTopic)
+          smallButton("Send test", model.sendTest)
+        }
+      }
+      if model.alertsOn, let error = model.alertError {
+        InfoRow(symbol: "exclamationmark.triangle", text: error, tint: .orange)
+      }
+    }
+  }
+
+  private func smallButton(_ title: String, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title).font(.system(size: 11))
+    }
+    .buttonStyle(RowStyle())
+    .modifier(FocusRing())
+    .fixedSize()
+    .accessibilityLabel(title)
   }
 
   private var conditions: some View {

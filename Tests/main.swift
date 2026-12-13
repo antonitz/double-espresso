@@ -99,7 +99,7 @@ let added = addingHooks(existing, p, claudeHooks)
 let hooks = added["hooks"] as! [String: [[String: Any]]]
 precondition(added["model"] as? String == "opus")
 precondition(hooks["PostToolUse"]!.count == 1)
-precondition(Set(hooks.keys) == ["PostToolUse", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"])
+precondition(Set(hooks.keys) == ["PostToolUse", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd", "Notification"])
 precondition(((hooks["Stop"]![0]["hooks"] as! [[String: Any]])[0]["command"] as! String) == "sh '\(p)' stop")
 precondition(hooks["PreToolUse"]![0]["matcher"] as? String == "*")
 let twice = addingHooks(added, p, claudeHooks)["hooks"] as! [String: [[String: Any]]]
@@ -139,21 +139,26 @@ let claudeInstall: [String: Any] = ["hooks": [
   "Stop": [["hooks": [["type": "command", "command": "sh '\(p)' stop"]]]],
   "SessionEnd": [["hooks": [["type": "command", "command": "sh '\(p)' stop"]]]],
 ]]
-precondition(hookState(claudeInstall, p, claudeHooks) == .complete)
+precondition(hookState(claudeInstall, p, claudeHooks) == .partial)
+var claudeFull = claudeInstall["hooks"] as! [String: Any]
+claudeFull["Notification"] = [["hooks": [["type": "command", "command": "sh '\(p)' ask"]]]]
+precondition(hookState(["hooks": claudeFull], p, claudeHooks) == .complete)
+precondition(hookState(addingHooks(claudeInstall, p, claudeHooks), p, claudeHooks) == .complete)
 precondition(hookState(claudeInstall, p, codexHooks) == .none)
-var halfHooks = (claudeInstall["hooks"] as! [String: Any])
+var halfHooks = claudeFull
 halfHooks["SessionEnd"] = nil
 precondition(hookState(["hooks": halfHooks], p, claudeHooks) == .partial)
 
 let other: [String: Any] = ["hooks": ["UserPromptSubmit": [["hooks": [["type": "command", "command": "other-tool prompt", "timeout": 10]]]], "SessionStart": [["hooks": [["type": "command", "command": "other-tool start"]]]]]]
 let cx = addingHooks(other, p, codexHooks)
 let cxHooks = cx["hooks"] as! [String: [[String: Any]]]
-precondition(Set(cxHooks.keys) == ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "Interrupt", "SessionEnd"])
+precondition(Set(cxHooks.keys) == ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "Interrupt", "SessionEnd", "PermissionRequest"])
 precondition(cxHooks["UserPromptSubmit"]!.count == 2)
 precondition(((cxHooks["UserPromptSubmit"]![0]["hooks"] as! [[String: Any]])[0]["command"] as! String) == "other-tool prompt")
 let cxCommand = (cxHooks["Interrupt"]![0]["hooks"] as! [[String: Any]])[0]
 precondition(cxCommand["command"] as! String == "sh '\(p)' stop codex" && cxCommand["timeout"] as! Int == 3)
 precondition(cxHooks["PreToolUse"]![0]["matcher"] == nil)
+precondition(((cxHooks["PermissionRequest"]![0]["hooks"] as! [[String: Any]])[0]["command"] as! String) == "sh '\(p)' ask codex")
 precondition(hookState(cx, p, codexHooks) == .complete)
 precondition(hookState(cx, p, claudeHooks) == .none)
 let cxTwice = addingHooks(cx, p, codexHooks)["hooks"] as! [String: [[String: Any]]]
@@ -173,5 +178,37 @@ precondition(!timerExpired(t0, t0.addingTimeInterval(-1)))
 precondition(!timerExpired(nil, t0))
 precondition(timerDetail(t0.addingTimeInterval(4800), t0, "6:40 PM") == "Sleeps again in 1 h 20 min (at 6:40 PM).")
 precondition(timerDetail(t0.addingTimeInterval(30), t0, "6:40 PM") == "Sleeps again in less than a minute (at 6:40 PM).")
+
+let idle = AlertState(mode: .agents, working: 0, pausedHot: false, batteryOff: false, timerEnded: false)
+let busy = AlertState(mode: .agents, working: 2, pausedHot: false, batteryOff: false, timerEnded: false)
+let doneAlert = Alert(title: "All agents are done", body: "Your Mac can sleep now.", priority: 3, tags: "white_check_mark")
+precondition(alerts(nil, idle).isEmpty && alerts(nil, busy).isEmpty)
+precondition(alerts(busy, idle) == [doneAlert])
+precondition(alerts(busy, busy).isEmpty && alerts(idle, idle).isEmpty && alerts(idle, busy).isEmpty)
+precondition(alerts(AlertState(mode: .always, working: 2, pausedHot: false, batteryOff: false, timerEnded: false),
+                    AlertState(mode: .always, working: 0, pausedHot: false, batteryOff: false, timerEnded: false)).isEmpty)
+precondition(alerts(busy, AlertState(mode: .off, working: 0, pausedHot: false, batteryOff: false, timerEnded: false)).isEmpty)
+let hotNow = AlertState(mode: .always, working: 0, pausedHot: true, batteryOff: false, timerEnded: false)
+let coolNow = AlertState(mode: .always, working: 0, pausedHot: false, batteryOff: false, timerEnded: false)
+precondition(alerts(coolNow, hotNow) == [Alert(title: "Paused: your Mac is hot", body: "Double Espresso let the Mac sleep until it cools down.", priority: 4, tags: "fire")])
+precondition(alerts(hotNow, hotNow).isEmpty && alerts(hotNow, coolNow).isEmpty)
+let lowNow = AlertState(mode: .off, working: 0, pausedHot: false, batteryOff: true, timerEnded: false)
+let offNow = AlertState(mode: .off, working: 0, pausedHot: false, batteryOff: false, timerEnded: false)
+precondition(alerts(coolNow, lowNow) == [Alert(title: "Turned off: battery below 15%", body: "Plug in, then turn it back on.", priority: 4, tags: "battery")])
+precondition(alerts(lowNow, lowNow).isEmpty && alerts(lowNow, offNow).isEmpty)
+let endedNow = AlertState(mode: .off, working: 0, pausedHot: false, batteryOff: false, timerEnded: true)
+precondition(alerts(coolNow, endedNow) == [Alert(title: "Timer ended", body: "Your Mac can sleep now.", priority: 3, tags: "alarm_clock")])
+precondition(alerts(nil, endedNow).isEmpty)
+precondition(alerts(hotNow, AlertState(mode: .always, working: 0, pausedHot: true, batteryOff: true, timerEnded: true)).count == 2)
+precondition(askAlert("abc", "/Users/x/My Proj\n") == Alert(title: "Claude Code needs your input", body: "In My Proj.", priority: 4, tags: "raising_hand"))
+precondition(askAlert("codex-abc", "").title == "Codex needs your input" && askAlert("codex-abc", "").body == "In Session.")
+
+precondition(ntfyTopic([UInt8](repeating: 0, count: 16)) == "de-" + String(repeating: "a", count: 26))
+precondition(ntfyTopic([UInt8](repeating: 255, count: 16)) == "de-" + String(repeating: "7", count: 25) + "4")
+precondition(ntfyTopic(Array("foobar".utf8)) == "de-mzxw6ytboi")
+precondition(ntfyTopic(Array(0..<16)).count == 29)
+precondition(alertURL("https://ntfy.sh", "de-abc")?.absoluteString == "https://ntfy.sh/de-abc")
+precondition(alertURL("https://ntfy.example.com/", "t")?.absoluteString == "https://ntfy.example.com/t")
+precondition(alertURL("http://ntfy.sh", "t") == nil && alertURL("", "t") == nil && alertURL("https://", "t") == nil && alertURL("ftp://x.com", "t") == nil)
 
 print("All tests passed")

@@ -54,6 +54,16 @@ hook '{"session_id":"cx-1"}' stop codex
 [ -z "$(hook '{"session_id":"cx-1"}' stop codex)" ] || fail hook_silent; ok hook_silent
 rm -f "$A/cx-1"
 
+AK="$T/.double-espresso/asks"
+hook '{"session_id":"ask-1","cwd":"/Users/x/Ask Proj","hook_event_name":"Notification"}' ask
+[ "$(cat "$AK/ask-1")" = "/Users/x/Ask Proj" ] && [ ! -e "$A/ask-1" ] || fail hook_ask; ok hook_ask
+hook '{"session_id":"ask-2","cwd":"/Users/x/Cx"}' ask codex
+[ "$(cat "$AK/codex-ask-2")" = "/Users/x/Cx" ] || fail hook_ask_codex; ok hook_ask_codex
+[ -z "$(hook '{"session_id":"ask-1","cwd":"/x"}' ask)" ] && [ "$(stat -f %Lp "$AK/ask-1")" = 600 ] || fail hook_ask_silent; ok hook_ask_silent
+hook '{"session_id":"../../evil","cwd":"/x"}' ask
+[ -f "$AK/evil" ] && [ ! -e "$T/evil" ] || fail hook_ask_traversal; ok hook_ask_traversal
+rm -rf "$AK"
+
 hook 'not json' start
 [ -z "$(ls "$A" 2>/dev/null)" ] || fail hook_garbage; ok hook_garbage
 
