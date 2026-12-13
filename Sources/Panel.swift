@@ -1,10 +1,17 @@
 import SwiftUI
 
+struct HookRow: Identifiable {
+  let name: String
+  let partial: Bool
+  var id: String { name }
+}
+
 final class PanelModel: ObservableObject {
   @Published var mode: Mode = .off
   @Published var lastOn: Mode = .always
   @Published var decision = decide(.off, false, 100, false, 0, false)
   @Published var sessions: [Session] = []
+  @Published var hooks: [HookRow] = []
   @Published var hasBattery = true
   @Published var onBattery = false
   @Published var charging = false
@@ -13,6 +20,7 @@ final class PanelModel: ObservableObject {
   @Published var alwaysFor = 0
   var setMode: (Mode) -> Void = { _ in }
   var setTimer: (Int) -> Void = { _ in }
+  var connect: (String) -> Void = { _ in }
   var quit: () -> Void = {}
 
   var batteryLine: String { batteryText(onBattery, charging, percent) }
@@ -156,7 +164,7 @@ struct PanelView: View {
       Caption(text: "Keep awake").padding(.bottom, 2)
       modeRow(.always, "Always", "Stays awake until you turn it off")
       if model.lastOn == .always { timerPicker }
-      modeRow(.agents, "While Claude Code is working", "Sleeps once every session is done")
+      modeRow(.agents, "While an agent is working", "Claude Code or Codex \u{00B7} sleeps once all are done")
     }
   }
 
@@ -203,9 +211,9 @@ struct PanelView: View {
 
   private var sessions: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Caption(text: "Claude Code").padding(.bottom, 2)
+      Caption(text: "Agents").padding(.bottom, 2)
       if model.sessions.isEmpty {
-        Text("No sessions working")
+        Text("No agents working")
           .font(.system(size: 12))
           .foregroundColor(.secondary)
           .padding(.leading, 36)
@@ -217,10 +225,15 @@ struct PanelView: View {
             .font(.system(size: 7))
             .foregroundColor(.green)
             .frame(width: 20)
-          Text(session.name)
-            .font(.system(size: 12))
-            .lineLimit(1)
-            .truncationMode(.middle)
+          VStack(alignment: .leading, spacing: 0) {
+            Text(session.name)
+              .font(.system(size: 12))
+              .lineLimit(1)
+              .truncationMode(.middle)
+            Text(session.agent)
+              .font(.system(size: 10))
+              .foregroundColor(.secondary)
+          }
           Spacer(minLength: 8)
           Text(workingText(session.age))
             .font(.system(size: 11))
@@ -228,8 +241,26 @@ struct PanelView: View {
             .fixedSize()
         }
         .padding(.horizontal, 8)
+        .padding(.vertical, 2)
         .frame(minHeight: 24)
         .accessibilityElement(children: .combine)
+      }
+      ForEach(model.hooks) { hook in
+        let verb = hook.partial ? "Update" : "Connect"
+        Button(action: { model.connect(hook.name) }) {
+          HStack(spacing: 8) {
+            Image(systemName: "link")
+              .font(.system(size: 12))
+              .foregroundColor(.secondary)
+              .frame(width: 20)
+            Text("\(hook.name) \u{00B7} \(verb)\u{2026}")
+              .font(.system(size: 12))
+            Spacer(minLength: 0)
+          }
+        }
+        .buttonStyle(RowStyle())
+        .modifier(FocusRing())
+        .accessibilityLabel("\(verb) \(hook.name) hooks")
       }
     }
   }

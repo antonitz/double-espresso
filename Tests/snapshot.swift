@@ -33,10 +33,12 @@ enum Snapshot {
       ("agents-idle", state(.agents) { _ in }),
       ("agents-2-sessions", state(.agents) {
         $0.sessions = [
-          Session(id: "a", name: "double-espresso", age: 4200),
-          Session(id: "b", name: "a-very-long-project-folder-name-that-truncates", age: 20),
+          Session(id: "a", name: "double-espresso", agent: "Claude", age: 4200),
+          Session(id: "codex-b", name: "a-very-long-project-folder-name-that-truncates", agent: "Codex", age: 20),
         ]
+        $0.hooks = [HookRow(name: "Codex", partial: false)]
       }),
+      ("agents-update", state(.agents) { $0.hooks = [HookRow(name: "Claude Code", partial: true)] }),
       ("hot", state(.always) { $0.thermal = .serious }),
       ("off-hot", state(.off) { $0.thermal = .serious }),
       ("battery-off", state(.off) { $0.lastOn = .agents; $0.percent = 12 }),

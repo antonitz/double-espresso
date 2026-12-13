@@ -35,11 +35,11 @@ let decide = { (mode: Mode, onBattery: Bool, percent: Int, hot: Bool, working: I
     return Decision(block: true, mode: .always, status: "Awake with lid closed", detail: "The Mac stays awake with the lid closed.")
   }
   if working == 0 {
-    return Decision(block: false, mode: .agents, status: "Waiting for Claude Code", detail: "The Mac can sleep. It stays awake while a session is working.")
+    return Decision(block: false, mode: .agents, status: "Waiting for an agent", detail: "The Mac can sleep. It stays awake while an agent is working.")
   }
   let label = working == 1 ? "1 session" : "\(working) sessions"
   return Decision(
-    block: true, mode: .agents, status: "Claude Code: \(label) working",
+    block: true, mode: .agents, status: "\(label) working",
     detail: "The Mac stays awake with the lid closed until they finish.")
 }
 
@@ -61,7 +61,7 @@ let nextBatteryOff = { (before: Mode, after: Mode, batteryOff: Bool, byUser: Boo
 
 let sessionName = { (cwd: String) -> String in
   let name = (cwd as NSString).lastPathComponent
-  return name.isEmpty || name == "/" ? "Claude Code session" : name
+  return name.isEmpty || name == "/" ? "Session" : name
 }
 
 let durationText = { (seconds: TimeInterval) -> String in
@@ -105,6 +105,7 @@ let sessionMaxAge: TimeInterval = 1800
 struct Session: Identifiable {
   let id: String
   let name: String
+  let agent: String
   let age: TimeInterval
 }
 
@@ -116,7 +117,7 @@ let sessionRows = { (markers: [Marker], now: Date) -> (rows: [Session], stale: [
   for m in markers {
     if now.timeIntervalSince(m.modified) >= sessionMaxAge { stale.append(m.id); continue }
     let name = sessionName(m.contents.trimmingCharacters(in: .whitespacesAndNewlines))
-    rows.append(Session(id: m.id, name: name, age: now.timeIntervalSince(m.created ?? m.modified)))
+    rows.append(Session(id: m.id, name: name, agent: m.id.hasPrefix("codex-") ? "Codex" : "Claude", age: now.timeIntervalSince(m.created ?? m.modified)))
   }
   return (rows.sorted { $0.age > $1.age }, stale)
 }
@@ -159,23 +160,61 @@ let removingHooks = { (settings: [String: Any]) -> [String: Any] in
   return result
 }
 
-let addingHooks = { (settings: [String: Any], hookPath: String) -> [String: Any] in
-  let entries: [(String, String?, String)] = [
-    ("UserPromptSubmit", nil, "start"), ("PreToolUse", "*", "start"),
-    ("Stop", nil, "stop"), ("SessionEnd", nil, "stop"),
-  ]
+struct HookTarget {
+  let name: String
+  let path: String
+  let arg: String
+  let note: String
+  let entries: [(event: String, matcher: String?, action: String, timeout: Int?)]
+}
+
+let claudeHooks = HookTarget(
+  name: "Claude Code", path: "/.claude/settings.json", arg: "", note: "",
+  entries: [
+    ("UserPromptSubmit", nil, "start", nil), ("PreToolUse", "*", "start", nil),
+    ("Stop", nil, "stop", nil), ("SessionEnd", nil, "stop", nil),
+  ])
+
+let codexHooks = HookTarget(
+  name: "Codex", path: "/.codex/hooks.json", arg: " codex", note: " Codex will ask you to trust them the next time it starts.",
+  entries: [
+    ("UserPromptSubmit", nil, "start", 5), ("PreToolUse", nil, "start", 5),
+    ("Stop", nil, "stop", 5), ("Interrupt", nil, "stop", 3), ("SessionEnd", nil, "stop", 5),
+  ])
+
+enum HookState { case none, partial, complete }
+
+let hookCommand = { (hookPath: String, target: HookTarget, action: String) -> String in
+  "sh '\(hookPath)' \(action)\(target.arg)"
+}
+
+let hookState = { (settings: [String: Any], hookPath: String, target: HookTarget) -> HookState in
+  let hooks = settings["hooks"] as? [String: Any] ?? [:]
+  let present = target.entries.filter { entry in
+    let command = hookCommand(hookPath, target, entry.action)
+    let groups = hooks[entry.event] as? [[String: Any]] ?? []
+    return groups.contains { group in
+      (group["hooks"] as? [[String: Any]] ?? []).contains { $0["command"] as? String == command }
+    }
+  }.count
+  return present == target.entries.count ? .complete : present == 0 ? .none : .partial
+}
+
+let addingHooks = { (settings: [String: Any], hookPath: String, target: HookTarget) -> [String: Any] in
   if let raw = settings["hooks"] {
     guard let existing = raw as? [String: Any] else { return settings }
-    for (event, _, _) in entries {
-      if let value = existing[event], !(value is [[String: Any]]) { return settings }
+    for entry in target.entries {
+      if let value = existing[entry.event], !(value is [[String: Any]]) { return settings }
     }
   }
   var result = removingHooks(settings)
   var hooks = result["hooks"] as? [String: Any] ?? [:]
-  for (event, matcher, action) in entries {
-    var group: [String: Any] = ["hooks": [["type": "command", "command": "sh '\(hookPath)' \(action)"]]]
-    if let matcher = matcher { group["matcher"] = matcher }
-    hooks[event] = ((hooks[event] as? [[String: Any]]) ?? []) + [group]
+  for entry in target.entries {
+    var command: [String: Any] = ["type": "command", "command": hookCommand(hookPath, target, entry.action)]
+    if let timeout = entry.timeout { command["timeout"] = timeout }
+    var group: [String: Any] = ["hooks": [command]]
+    if let matcher = entry.matcher { group["matcher"] = matcher }
+    hooks[entry.event] = ((hooks[entry.event] as? [[String: Any]]) ?? []) + [group]
   }
   result["hooks"] = hooks
   return result
@@ -185,8 +224,8 @@ let settingsData = { (settings: [String: Any]) -> Data? in
   try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
 }
 
-let hookedSettings = { (settings: [String: Any], hookPath: String) -> Data? in
-  guard let out = settingsData(addingHooks(settings, hookPath)),
+let hookedSettings = { (settings: [String: Any], hookPath: String, target: HookTarget) -> Data? in
+  guard let out = settingsData(addingHooks(settings, hookPath, target)),
         String(decoding: out, as: UTF8.self).contains(hookMarker) else { return nil }
   return out
 }

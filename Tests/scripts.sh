@@ -16,7 +16,7 @@ export CALLS="$T/calls"
 
 fail() { echo "FAIL $1"; exit 1; }
 ok() { echo "ok $1"; }
-hook() { printf '%s' "$1" | HOME="$T" sh "$ROOT/Sources/hook.sh" "$2"; }
+hook() { printf '%s' "$1" | HOME="$T" sh "$ROOT/Sources/hook.sh" "${@:2}"; }
 
 hook '{"session_id":"abc-123","hook_event_name":"Stop"}' start
 [ -f "$A/abc-123" ] || fail hook_start; ok hook_start
@@ -45,6 +45,14 @@ hook '{"session_id":"real-1","cwd":"/Users/x/Real","tool_name":"Bash","tool_inpu
 [ "$(ls "$A")" = "real-1" ] && [ "$(cat "$A/real-1")" = "/Users/x/Real" ] || fail hook_tool_input; ok hook_tool_input
 [ "$(stat -f %Lp "$A/real-1")" = 600 ] || fail hook_umask; ok hook_umask
 rm -f "$A/real-1"
+
+hook '{"session_id":"cx-1","cwd":"/Users/x/Cx"}' start codex
+[ "$(cat "$A/codex-cx-1")" = "/Users/x/Cx" ] && [ ! -e "$A/cx-1" ] || fail hook_codex_start; ok hook_codex_start
+hook '{"session_id":"cx-1"}' start
+hook '{"session_id":"cx-1"}' stop codex
+[ ! -e "$A/codex-cx-1" ] && [ -f "$A/cx-1" ] || fail hook_codex_stop; ok hook_codex_stop
+[ -z "$(hook '{"session_id":"cx-1"}' stop codex)" ] || fail hook_silent; ok hook_silent
+rm -f "$A/cx-1"
 
 hook 'not json' start
 [ -z "$(ls "$A" 2>/dev/null)" ] || fail hook_garbage; ok hook_garbage

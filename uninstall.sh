@@ -4,7 +4,7 @@ set -uo pipefail
 
 LABEL=io.github.antonitz.double-espresso.watchdog
 
-# Remove our Claude Code hooks first, while an app binary still exists.
+# Remove our Claude Code and Codex hooks first, while an app binary still exists.
 HOOKS_REMOVED=0
 BREW_PREFIX=$(brew --prefix 2>/dev/null || true)
 for BIN in "$HOME/Applications/Double Espresso.app/Contents/MacOS/DoubleEspresso" \
@@ -21,7 +21,11 @@ osascript -e 'tell application "System Events" to delete login item "Double Espr
 rm -rf "$HOME/Applications/Double Espresso.app" "$HOME/.double-espresso"
 brew uninstall double-espresso >/dev/null 2>&1 || true
 sudo rm -f /etc/sudoers.d/double-espresso
-if [ "$HOOKS_REMOVED" = 0 ] && grep -qs '/.double-espresso/hook.sh' "$HOME/.claude/settings.json"; then
-  echo "Claude Code hooks were not removed; delete the Double Espresso entries from ~/.claude/settings.json."
+if [ "$HOOKS_REMOVED" = 0 ]; then
+  for F in .claude/settings.json .codex/hooks.json; do
+    if grep -qs '/.double-espresso/hook.sh' "$HOME/$F"; then
+      echo "Hooks were not removed; delete the Double Espresso entries from ~/$F."
+    fi
+  done
 fi
 echo "Uninstalled. Closing the lid will sleep your Mac again."

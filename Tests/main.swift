@@ -14,9 +14,9 @@ precondition(!isSleepDisabled(" sleep 1\n"))
 
 precondition(decide(.off, false, 100, false, 3, false) == Decision(block: false, mode: .off, status: "Off", detail: "Closing the lid puts the Mac to sleep."))
 precondition(decide(.always, false, 100, false, 0, false) == Decision(block: true, mode: .always, status: "Awake with lid closed", detail: "The Mac stays awake with the lid closed."))
-precondition(decide(.agents, false, 100, false, 0, false) == Decision(block: false, mode: .agents, status: "Waiting for Claude Code", detail: "The Mac can sleep. It stays awake while a session is working."))
-precondition(decide(.agents, false, 100, false, 1, false) == Decision(block: true, mode: .agents, status: "Claude Code: 1 session working", detail: "The Mac stays awake with the lid closed until they finish."))
-precondition(decide(.agents, false, 100, false, 2, false).status == "Claude Code: 2 sessions working")
+precondition(decide(.agents, false, 100, false, 0, false) == Decision(block: false, mode: .agents, status: "Waiting for an agent", detail: "The Mac can sleep. It stays awake while an agent is working."))
+precondition(decide(.agents, false, 100, false, 1, false) == Decision(block: true, mode: .agents, status: "1 session working", detail: "The Mac stays awake with the lid closed until they finish."))
+precondition(decide(.agents, false, 100, false, 2, false).status == "2 sessions working")
 precondition(decide(.agents, false, 100, false, 2, false).detail == "The Mac stays awake with the lid closed until they finish.")
 precondition(decide(.always, true, 14, false, 0, false) == Decision(block: false, mode: .off, status: "Turned off: battery below 15%", detail: "Plug in, then turn it back on."))
 precondition(decide(.off, false, 100, false, 0, true) == Decision(block: false, mode: .off, status: "Turned off: battery below 15%", detail: "Plug in, then turn it back on."))
@@ -29,8 +29,8 @@ precondition(decide(.always, true, 10, true, 0, false).mode == .off)
 
 precondition(sessionName("/Users/a/Projects/wreckon") == "wreckon")
 precondition(sessionName("/Users/a/My Proj/") == "My Proj")
-precondition(sessionName("") == "Claude Code session")
-precondition(sessionName("/") == "Claude Code session")
+precondition(sessionName("") == "Session")
+precondition(sessionName("/") == "Session")
 
 precondition(durationText(0) == "just now")
 precondition(durationText(59) == "just now")
@@ -79,9 +79,11 @@ let rows = sessionRows([
   ("fresh", "/a/young", nil, now.addingTimeInterval(-1799)),
   ("stale", "/a/old", nil, now.addingTimeInterval(-1800)),
   ("trim", "  /a/b/wreckon\n", now.addingTimeInterval(-3600), now.addingTimeInterval(-10)),
+  ("codex-9", "/a/cx", nil, now.addingTimeInterval(-5)),
 ], now)
 precondition(rows.stale == ["stale"])
-precondition(rows.rows.map(\.id) == ["trim", "fresh"])
+precondition(rows.rows.map(\.id) == ["trim", "fresh", "codex-9"])
+precondition(rows.rows.map(\.agent) == ["Claude", "Claude", "Codex"])
 precondition(rows.rows[0].name == "wreckon" && rows.rows[0].age == 3600)
 precondition(rows.rows[1].name == "young" && rows.rows[1].age == 1799)
 
@@ -93,40 +95,76 @@ precondition(steamLevel(.off, true) == 1)
 
 let p = "/Users/x/.double-espresso/hook.sh"
 let existing: [String: Any] = ["model": "opus", "hooks": ["PostToolUse": [["matcher": "Edit", "hooks": [["type": "command", "command": "fmt"]]]]]]
-let added = addingHooks(existing, p)
+let added = addingHooks(existing, p, claudeHooks)
 let hooks = added["hooks"] as! [String: [[String: Any]]]
 precondition(added["model"] as? String == "opus")
 precondition(hooks["PostToolUse"]!.count == 1)
 precondition(Set(hooks.keys) == ["PostToolUse", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"])
 precondition(((hooks["Stop"]![0]["hooks"] as! [[String: Any]])[0]["command"] as! String) == "sh '\(p)' stop")
 precondition(hooks["PreToolUse"]![0]["matcher"] as? String == "*")
-let twice = addingHooks(added, p)["hooks"] as! [String: [[String: Any]]]
+let twice = addingHooks(added, p, claudeHooks)["hooks"] as! [String: [[String: Any]]]
 precondition(twice["Stop"]!.count == 1)
 let removed = removingHooks(added)
 precondition(Set((removed["hooks"] as! [String: Any]).keys) == ["PostToolUse"])
-precondition(removingHooks(addingHooks([:], p))["hooks"] == nil)
+precondition(removingHooks(addingHooks([:], p, claudeHooks))["hooks"] == nil)
 let mixed: [String: Any] = ["hooks": ["Stop": [["hooks": [["type": "command", "command": "sh '\(p)' stop"], ["type": "command", "command": "mine"]]]]]]
 let mixedOut = (removingHooks(mixed)["hooks"] as! [String: [[String: Any]]])["Stop"]!
 precondition(mixedOut.count == 1 && (mixedOut[0]["hooks"] as! [[String: Any]]).count == 1)
 let odd: [String: Any] = ["hooks": "nope"]
 precondition(removingHooks(odd)["hooks"] as? String == "nope")
-precondition(addingHooks(odd, p)["hooks"] as? String == "nope")
+precondition(addingHooks(odd, p, claudeHooks)["hooks"] as? String == "nope")
 let oddEvent: [String: Any] = ["hooks": ["Stop": "x"]]
-precondition(((addingHooks(oddEvent, p)["hooks"] as! [String: Any])["Stop"] as? String) == "x")
-precondition((addingHooks(oddEvent, p)["hooks"] as! [String: Any]).count == 1)
+precondition(((addingHooks(oddEvent, p, claudeHooks)["hooks"] as! [String: Any])["Stop"] as? String) == "x")
+precondition((addingHooks(oddEvent, p, claudeHooks)["hooks"] as! [String: Any]).count == 1)
 let userEmpty: [String: Any] = ["hooks": ["Notification": [[String: Any]](), "Stop": [["hooks": [[String: Any]]()]]]]
 let keptEmpty = removingHooks(userEmpty)["hooks"] as! [String: [[String: Any]]]
 precondition(keptEmpty["Notification"]!.isEmpty)
 precondition((keptEmpty["Stop"]![0]["hooks"] as! [[String: Any]]).isEmpty)
-let hooked = String(decoding: hookedSettings(existing, p)!, as: UTF8.self)
+let hooked = String(decoding: hookedSettings(existing, p, claudeHooks)!, as: UTF8.self)
 precondition(hooked.contains("\"sh '\(p)' start\"") && hooked.contains("\"model\" : \"opus\""))
-precondition(hookedSettings(odd, p) == nil)
-precondition(hookedSettings(oddEvent, p) == nil)
+precondition(hookedSettings(odd, p, claudeHooks) == nil)
+precondition(hookedSettings(oddEvent, p, claudeHooks) == nil)
 precondition(parseSettings(settingsData(["a": "/b"]))!["a"] as? String == "/b")
 precondition(parseSettings(nil)!.isEmpty)
 precondition(parseSettings("{".data(using: .utf8)) == nil)
 precondition(parseSettings("[]".data(using: .utf8)) == nil)
 precondition(parseSettings("{\"a\":1}".data(using: .utf8))!["a"] as? Int == 1)
+
+precondition(hookState(added, p, claudeHooks) == .complete)
+precondition(hookState(existing, p, claudeHooks) == .none)
+precondition(hookState([:], p, codexHooks) == .none)
+let claudeInstall: [String: Any] = ["hooks": [
+  "UserPromptSubmit": [["hooks": [["type": "command", "command": "sh '\(p)' start"]]]],
+  "PreToolUse": [["matcher": "*", "hooks": [["type": "command", "command": "sh '\(p)' start"]]]],
+  "Stop": [["hooks": [["type": "command", "command": "sh '\(p)' stop"]]]],
+  "SessionEnd": [["hooks": [["type": "command", "command": "sh '\(p)' stop"]]]],
+]]
+precondition(hookState(claudeInstall, p, claudeHooks) == .complete)
+precondition(hookState(claudeInstall, p, codexHooks) == .none)
+var halfHooks = (claudeInstall["hooks"] as! [String: Any])
+halfHooks["SessionEnd"] = nil
+precondition(hookState(["hooks": halfHooks], p, claudeHooks) == .partial)
+
+let other: [String: Any] = ["hooks": ["UserPromptSubmit": [["hooks": [["type": "command", "command": "other-tool prompt", "timeout": 10]]]], "SessionStart": [["hooks": [["type": "command", "command": "other-tool start"]]]]]]
+let cx = addingHooks(other, p, codexHooks)
+let cxHooks = cx["hooks"] as! [String: [[String: Any]]]
+precondition(Set(cxHooks.keys) == ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "Interrupt", "SessionEnd"])
+precondition(cxHooks["UserPromptSubmit"]!.count == 2)
+precondition(((cxHooks["UserPromptSubmit"]![0]["hooks"] as! [[String: Any]])[0]["command"] as! String) == "other-tool prompt")
+let cxCommand = (cxHooks["Interrupt"]![0]["hooks"] as! [[String: Any]])[0]
+precondition(cxCommand["command"] as! String == "sh '\(p)' stop codex" && cxCommand["timeout"] as! Int == 3)
+precondition(cxHooks["PreToolUse"]![0]["matcher"] == nil)
+precondition(hookState(cx, p, codexHooks) == .complete)
+precondition(hookState(cx, p, claudeHooks) == .none)
+let cxTwice = addingHooks(cx, p, codexHooks)["hooks"] as! [String: [[String: Any]]]
+precondition(cxTwice["UserPromptSubmit"]!.count == 2 && cxTwice["Stop"]!.count == 1)
+var cxHalf = cx["hooks"] as! [String: Any]
+cxHalf["Interrupt"] = nil
+precondition(hookState(["hooks": cxHalf], p, codexHooks) == .partial)
+let cxRepaired = addingHooks(["hooks": cxHalf], p, codexHooks)
+precondition(hookState(cxRepaired, p, codexHooks) == .complete)
+let cxRemoved = removingHooks(cx)["hooks"] as! [String: [[String: Any]]]
+precondition(Set(cxRemoved.keys) == ["SessionStart", "UserPromptSubmit"] && cxRemoved["UserPromptSubmit"]!.count == 1)
 
 let t0 = Date(timeIntervalSince1970: 1_000_000)
 precondition(timerExpired(t0, t0))
