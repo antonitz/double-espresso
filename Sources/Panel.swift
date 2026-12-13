@@ -164,7 +164,7 @@ struct PanelView: View {
       Caption(text: "Keep awake").padding(.bottom, 2)
       modeRow(.always, "Always", "Stays awake until you turn it off")
       if model.lastOn == .always { timerPicker }
-      modeRow(.agents, "While an agent is working", "Claude Code or Codex \u{00B7} sleeps once all are done")
+      modeRow(.agents, "While an agent is working", "Claude Code or Codex · sleeps when done")
     }
   }
 
