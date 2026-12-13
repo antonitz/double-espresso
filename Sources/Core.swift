@@ -44,6 +44,11 @@ let decide = { (mode: Mode, onBattery: Bool, percent: Int, hot: Bool, working: I
 }
 
 let applied = { (d: Decision, actual: Bool) -> Decision in
+  if !d.block && actual {
+    return Decision(
+      block: true, mode: d.mode, status: "Couldn't let the Mac sleep",
+      detail: "Run sudo pmset -a disablesleep 0 in Terminal, then try again.")
+  }
   guard d.block && !actual else { return d }
   return Decision(
     block: false, mode: d.mode, status: "Couldn't keep the Mac awake",
@@ -108,7 +113,7 @@ let sessionRows = { (markers: [Marker], now: Date) -> (rows: [Session], stale: [
 }
 
 let steamLevel = { (mode: Mode, block: Bool) -> Double in
-  mode == .off ? 0 : (block ? 1 : 0.35)
+  block ? 1 : (mode == .off ? 0 : 0.35)
 }
 
 let hookMarker = "/.double-espresso/hook.sh"

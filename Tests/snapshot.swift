@@ -44,8 +44,10 @@ enum Snapshot {
     ]
     let failed = state(.always) { $0.onBattery = false; $0.percent = 100 }
     failed.decision = applied(failed.decision, false)
+    let stuck = state(.off) { _ in }
+    stuck.decision = applied(stuck.decision, true)
 
-    for (name, model) in states + [("couldnt-keep-awake", failed)] {
+    for (name, model) in states + [("couldnt-keep-awake", failed), ("couldnt-let-sleep", stuck)] {
       for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         let host = NSHostingView(rootView: PanelView(model: model))
         let size = host.fittingSize

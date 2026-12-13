@@ -182,9 +182,12 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let fm = FileManager.default
     let hookPath = stateDir + "/hook.sh"
     guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh") else { return false }
+    let temp = stateDir + "/.hook.sh.\(ProcessInfo.processInfo.processIdentifier)"
     try? fm.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
-    try? fm.removeItem(atPath: hookPath)
-    return (try? fm.copyItem(atPath: bundled, toPath: hookPath)) != nil
+    try? fm.removeItem(atPath: temp)
+    guard (try? fm.copyItem(atPath: bundled, toPath: temp)) != nil,
+          rename(temp, hookPath) == 0 else { try? fm.removeItem(atPath: temp); return false }
+    return true
   }
 
   func hooksReady() -> Bool {

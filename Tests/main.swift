@@ -58,6 +58,11 @@ precondition(applied(awake, false) == Decision(
   detail: "Run double-espresso-setup (or ./install.sh) again, then try again."))
 let waiting = decide(.agents, false, 100, false, 0, false)
 precondition(applied(waiting, false) == waiting)
+precondition(applied(waiting, true) == Decision(
+  block: true, mode: .agents, status: "Couldn't let the Mac sleep",
+  detail: "Run sudo pmset -a disablesleep 0 in Terminal, then try again."))
+let offWanted = decide(.off, false, 100, false, 0, false)
+precondition(applied(offWanted, true).mode == .off && applied(offWanted, true).block)
 
 precondition(nextBatteryOff(.always, .off, false, false))
 precondition(nextBatteryOff(.off, .off, true, false))
@@ -84,6 +89,7 @@ precondition(steamLevel(.off, false) == 0)
 precondition(steamLevel(.always, true) == 1)
 precondition(steamLevel(.agents, false) == 0.35)
 precondition(steamLevel(.always, false) == 0.35)
+precondition(steamLevel(.off, true) == 1)
 
 let p = "/Users/x/.double-espresso/hook.sh"
 let existing: [String: Any] = ["model": "opus", "hooks": ["PostToolUse": [["matcher": "Edit", "hooks": [["type": "command", "command": "fmt"]]]]]]
