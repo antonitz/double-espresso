@@ -42,3 +42,46 @@ let toggled = { (current: Mode, lastOn: Mode) -> Mode in
 let steamLevel = { (mode: Mode, block: Bool) -> Double in
   mode == .off ? 0 : (block ? 1 : 0.35)
 }
+
+let hookMarker = "/.double-espresso/hook.sh"
+
+let parseSettings = { (data: Data?) -> [String: Any]? in
+  guard let data = data else { return [:] }
+  return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+let removingHooks = { (settings: [String: Any]) -> [String: Any] in
+  guard let hooks = settings["hooks"] as? [String: Any] else { return settings }
+  var result = settings
+  var kept: [String: Any] = [:]
+  for (event, value) in hooks {
+    guard let groups = value as? [[String: Any]] else { kept[event] = value; continue }
+    let cleaned = groups.compactMap { group -> [String: Any]? in
+      guard let entries = group["hooks"] as? [[String: Any]] else { return group }
+      let remaining = entries.filter { !(($0["command"] as? String) ?? "").contains(hookMarker) }
+      if remaining.isEmpty { return nil }
+      var copy = group
+      copy["hooks"] = remaining
+      return copy
+    }
+    if !cleaned.isEmpty { kept[event] = cleaned }
+  }
+  result["hooks"] = kept.isEmpty ? nil : kept
+  return result
+}
+
+let addingHooks = { (settings: [String: Any], hookPath: String) -> [String: Any] in
+  var result = removingHooks(settings)
+  var hooks = result["hooks"] as? [String: Any] ?? [:]
+  let entries: [(String, String?, String)] = [
+    ("UserPromptSubmit", nil, "start"), ("PreToolUse", "*", "start"),
+    ("Stop", nil, "stop"), ("SessionEnd", nil, "stop"),
+  ]
+  for (event, matcher, action) in entries {
+    var group: [String: Any] = ["hooks": [["type": "command", "command": "sh '\(hookPath)' \(action)"]]]
+    if let matcher = matcher { group["matcher"] = matcher }
+    hooks[event] = ((hooks[event] as? [[String: Any]]) ?? []) + [group]
+  }
+  result["hooks"] = hooks
+  return result
+}

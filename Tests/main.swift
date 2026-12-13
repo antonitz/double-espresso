@@ -1,3 +1,5 @@
+import Foundation
+
 let on = """
 System-wide power settings:
  SleepDisabled\t\t1
@@ -34,5 +36,29 @@ precondition(steamLevel(.off, false) == 0)
 precondition(steamLevel(.always, true) == 1)
 precondition(steamLevel(.agents, false) == 0.35)
 precondition(steamLevel(.always, false) == 0.35)
+
+let p = "/Users/x/.double-espresso/hook.sh"
+let existing: [String: Any] = ["model": "opus", "hooks": ["PostToolUse": [["matcher": "Edit", "hooks": [["type": "command", "command": "fmt"]]]]]]
+let added = addingHooks(existing, p)
+let hooks = added["hooks"] as! [String: [[String: Any]]]
+precondition(added["model"] as? String == "opus")
+precondition(hooks["PostToolUse"]!.count == 1)
+precondition(Set(hooks.keys) == ["PostToolUse", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"])
+precondition(((hooks["Stop"]![0]["hooks"] as! [[String: Any]])[0]["command"] as! String) == "sh '\(p)' stop")
+precondition(hooks["PreToolUse"]![0]["matcher"] as? String == "*")
+let twice = addingHooks(added, p)["hooks"] as! [String: [[String: Any]]]
+precondition(twice["Stop"]!.count == 1)
+let removed = removingHooks(added)
+precondition(Set((removed["hooks"] as! [String: Any]).keys) == ["PostToolUse"])
+precondition(removingHooks(addingHooks([:], p))["hooks"] == nil)
+let mixed: [String: Any] = ["hooks": ["Stop": [["hooks": [["type": "command", "command": "sh '\(p)' stop"], ["type": "command", "command": "mine"]]]]]]
+let mixedOut = (removingHooks(mixed)["hooks"] as! [String: [[String: Any]]])["Stop"]!
+precondition(mixedOut.count == 1 && (mixedOut[0]["hooks"] as! [[String: Any]]).count == 1)
+let odd: [String: Any] = ["hooks": "nope"]
+precondition(removingHooks(odd)["hooks"] as? String == "nope")
+precondition(parseSettings(nil)!.isEmpty)
+precondition(parseSettings("{".data(using: .utf8)) == nil)
+precondition(parseSettings("[]".data(using: .utf8)) == nil)
+precondition(parseSettings("{\"a\":1}".data(using: .utf8))!["a"] as? Int == 1)
 
 print("All tests passed")
