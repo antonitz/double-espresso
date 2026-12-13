@@ -168,6 +168,9 @@ cxHalf["Interrupt"] = nil
 precondition(hookState(["hooks": cxHalf], p, codexHooks) == .partial)
 let cxRepaired = addingHooks(["hooks": cxHalf], p, codexHooks)
 precondition(hookState(cxRepaired, p, codexHooks) == .complete)
+var cxOld = cx["hooks"] as! [String: Any]
+cxOld["SessionEnd"] = [["hooks": [["type": "command", "command": "sh '\(p)' stop codex", "timeout": 5]]]]
+precondition(hookState(["hooks": cxOld], p, codexHooks) == .partial)
 let cxRemoved = removingHooks(cx)["hooks"] as! [String: [[String: Any]]]
 precondition(Set(cxRemoved.keys) == ["SessionStart", "UserPromptSubmit"] && cxRemoved["UserPromptSubmit"]!.count == 1)
 

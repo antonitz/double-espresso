@@ -179,7 +179,7 @@ let codexHooks = HookTarget(
   name: "Codex", path: "/.codex/hooks.json", arg: " codex", note: " Codex will ask you to trust them the next time it starts.",
   entries: [
     ("UserPromptSubmit", nil, "start", 5), ("PreToolUse", nil, "start", 5),
-    ("Stop", nil, "stop", 5), ("Interrupt", nil, "stop", 3), ("SessionEnd", nil, "stop", 5),
+    ("Stop", nil, "stop", 5), ("Interrupt", nil, "stop", 3), ("SessionEnd", nil, "stop", 3),
     ("PermissionRequest", nil, "ask", 5),
   ])
 
@@ -195,7 +195,9 @@ let hookState = { (settings: [String: Any], hookPath: String, target: HookTarget
     let command = hookCommand(hookPath, target, entry.action)
     let groups = hooks[entry.event] as? [[String: Any]] ?? []
     return groups.contains { group in
-      (group["hooks"] as? [[String: Any]] ?? []).contains { $0["command"] as? String == command }
+      (group["hooks"] as? [[String: Any]] ?? []).contains {
+        $0["command"] as? String == command && $0["timeout"] as? Int == entry.timeout
+      }
     }
   }.count
   return present == target.entries.count ? .complete : present == 0 ? .none : .partial
