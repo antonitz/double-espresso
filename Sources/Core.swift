@@ -210,14 +210,23 @@ let addingHooks = { (settings: [String: Any], hookPath: String, target: HookTarg
       if let value = existing[entry.event], !(value is [[String: Any]]) { return settings }
     }
   }
-  var result = removingHooks(settings)
-  var hooks = result["hooks"] as? [String: Any] ?? [:]
+  var result = settings
+  var hooks = settings["hooks"] as? [String: Any] ?? [:]
   for entry in target.entries {
-    var command: [String: Any] = ["type": "command", "command": hookCommand(hookPath, target, entry.action)]
-    if let timeout = entry.timeout { command["timeout"] = timeout }
-    var group: [String: Any] = ["hooks": [command]]
+    let command = hookCommand(hookPath, target, entry.action)
+    let groups = hooks[entry.event] as? [[String: Any]] ?? []
+    let current = groups.contains { group in
+      (group["hooks"] as? [[String: Any]] ?? []).contains {
+        $0["command"] as? String == command && $0["timeout"] as? Int == entry.timeout
+      }
+    }
+    if current { continue }
+    let kept = (removingHooks(["hooks": [entry.event: groups]])["hooks"] as? [String: Any])?[entry.event] as? [[String: Any]] ?? []
+    var hook: [String: Any] = ["type": "command", "command": command]
+    if let timeout = entry.timeout { hook["timeout"] = timeout }
+    var group: [String: Any] = ["hooks": [hook]]
     if let matcher = entry.matcher { group["matcher"] = matcher }
-    hooks[entry.event] = ((hooks[entry.event] as? [[String: Any]]) ?? []) + [group]
+    hooks[entry.event] = kept + [group]
   }
   result["hooks"] = hooks
   return result

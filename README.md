@@ -60,7 +60,7 @@ Turn on "Send alerts to my phone" in the panel to get a push notification throug
 
 The first time, a dialog shows a random topic (`de-` plus 26 letters and digits). Install the free ntfy app on your phone and subscribe to it. The topic is kept in `~/.double-espresso/alerts-topic`, readable only by you, and is never logged. Anyone who knows the topic can read your alerts, so don't share it. "Copy topic" in the panel copies it again, and "Send test" sends a test alert.
 
-Alerts only say which agent and which folder, never code or prompts. They are sent over HTTPS to `https://ntfy.sh`. To use your own ntfy server: `defaults write io.github.antonitz.double-espresso ntfyServer https://ntfy.example.com` (https only). If an alert can't be sent, the panel says "Last alert didn't send".
+Alerts only say which agent and which folder, never code or prompts. They are sent over HTTPS to `https://ntfy.sh`, which keeps them for a while, so folder names end up on a public server. If your folder names are confidential, use your own server. To use your own ntfy server: `defaults write io.github.antonitz.double-espresso ntfyServer https://ntfy.example.com` (https only). If an alert can't be sent, the panel says "Last alert didn't send".
 
 To turn it off, switch it off in the panel. The topic is kept, so turning it on again needs no new setup. `./uninstall.sh` deletes it.
 

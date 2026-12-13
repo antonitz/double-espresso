@@ -179,12 +179,13 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   func asks() -> [Alert] {
     let fm = FileManager.default
     let dir = stateDir + "/asks"
-    return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).map { name in
+    let found = ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).compactMap { name -> Alert? in
       let path = dir + "/" + name
-      let cwd = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-      try? fm.removeItem(atPath: path)
-      return askAlert(name, cwd)
+      defer { try? fm.removeItem(atPath: path) }
+      guard (try? fm.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeRegular else { return nil }
+      return askAlert(name, (try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
     }
+    return Array(found.prefix(5))
   }
 
   func send(_ alert: Alert) {
@@ -227,6 +228,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   func copyTopic() {
     guard let topic = storedTopic() else { return }
     NSPasteboard.general.clearContents()
+    NSPasteboard.general.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
     NSPasteboard.general.setString(topic, forType: .string)
   }
 

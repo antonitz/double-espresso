@@ -171,6 +171,14 @@ precondition(hookState(cxRepaired, p, codexHooks) == .complete)
 var cxOld = cx["hooks"] as! [String: Any]
 cxOld["SessionEnd"] = [["hooks": [["type": "command", "command": "sh '\(p)' stop codex", "timeout": 5]]]]
 precondition(hookState(["hooks": cxOld], p, codexHooks) == .partial)
+var cxShared = cx["hooks"] as! [String: Any]
+cxShared["PreToolUse"] = (cxShared["PreToolUse"] as! [[String: Any]]) + [["hooks": [["type": "command", "command": "other-tool pre"]]]]
+cxShared["Interrupt"] = nil
+let cxUpdated = addingHooks(["hooks": cxShared], p, codexHooks)["hooks"] as! [String: Any]
+precondition(NSDictionary(dictionary: ["v": cxUpdated["PreToolUse"]!]).isEqual(to: ["v": cxShared["PreToolUse"]!]))
+precondition(hookState(["hooks": cxUpdated], p, codexHooks) == .complete)
+let cxFixed = addingHooks(["hooks": cxOld], p, codexHooks)["hooks"] as! [String: [[String: Any]]]
+precondition(cxFixed["SessionEnd"]!.count == 1 && ((cxFixed["SessionEnd"]![0]["hooks"] as! [[String: Any]])[0]["timeout"] as! Int) == 3)
 let cxRemoved = removingHooks(cx)["hooks"] as! [String: [[String: Any]]]
 precondition(Set(cxRemoved.keys) == ["SessionStart", "UserPromptSubmit"] && cxRemoved["UserPromptSubmit"]!.count == 1)
 
