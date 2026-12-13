@@ -1,6 +1,6 @@
 # Double Espresso ☕☕
 
-A one-click macOS menu bar toggle that keeps your Mac awake **with the lid closed**.
+A small macOS menu bar app that keeps your Mac awake **with the lid closed**.
 
 Built for developers who run long AI coding sessions, SSH connections or builds and need to close the laptop to move rooms or get in the car without dropping the connection.
 
@@ -37,13 +37,15 @@ Setup asks for your password once to install a sudoers rule and a root watchdog 
 | ☕ cup with rising steam | Awake: the Mac stays awake with the lid closed |
 | ☕ cup with short wisps | Waiting: "while Claude Code is working" mode with nothing running, or paused because the Mac is hot |
 
-- **Left-click** to switch on or off. Switching on uses the last mode you picked (the first time: Always).
-- **Right-click** for the menu:
-  - **Off**
-  - **Always awake with lid closed**
-  - **Awake while Claude Code is working:** the Mac stays awake only while a Claude Code session is working, then sleeps as normal. The first time you pick it, a dialog asks before adding 4 small hooks to `~/.claude/settings.json` (a backup is saved as `settings.json.double-espresso-backup`).
-  - A status line, for example "Claude Code: 2 sessions working" or "Paused: Mac is hot".
-  - **Quit Double Espresso**
+Click the cup (either button) to open the panel. Click outside it or press Esc to close it.
+
+- **Top:** the switch turns keeping awake on or off. Below it, what is happening now and what closing the lid will do, for example "Claude Code: 2 sessions working".
+- **Keep awake:** pick how it stays awake. Picking one while the switch is off also turns it on.
+  - **Always:** stays awake until you turn it off.
+  - **While Claude Code is working:** the Mac stays awake only while a Claude Code session is working, then sleeps as normal. The first time you pick it, a dialog asks before adding 4 small hooks to `~/.claude/settings.json` (a backup is saved as `settings.json.double-espresso-backup`).
+- **Claude Code** (only in that mode): each working session by project folder, and how long it has been working. "No sessions working" when there are none.
+- **Battery and temperature:** the battery level and the cutoff (hidden on Macs without a battery), and whether the Mac is warm or too hot.
+- **Quit Double Espresso** (⌘Q): sleep goes back to normal.
 
 ## Safety
 
@@ -86,10 +88,16 @@ This restores normal sleep and removes the app, the login item, the Claude Code 
 
 - `Sources/Core.swift`: pure logic (parsing `pmset`, modes, the battery and heat rules, editing hooks)
 - `Sources/Icon.swift`: the espresso cup icon and its steam
+- `Sources/Panel.swift`: the SwiftUI panel that opens from the cup
 - `Sources/main.swift`: the menu bar app
 - `Sources/hook.sh`: the Claude Code hook; touches or removes a session marker
 - `Sources/watchdog.sh`: the root watchdog script
 - `Tests/main.swift`, `Tests/scripts.sh`: tests
+- `Tests/snapshot.swift`: renders the panel in each state, light and dark, to PNGs (no menu bar needed):
+
+```bash
+swiftc Sources/Core.swift Sources/Panel.swift Tests/snapshot.swift -o /tmp/snapshot && /tmp/snapshot /tmp/panel-shots
+```
 
 ## License
 

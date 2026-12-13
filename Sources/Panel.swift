@@ -1,0 +1,235 @@
+import SwiftUI
+
+struct Session: Identifiable {
+  let id: String
+  let name: String
+  let age: TimeInterval
+}
+
+final class PanelModel: ObservableObject {
+  @Published var mode: Mode = .off
+  @Published var lastOn: Mode = .always
+  @Published var decision = decide(.off, false, 100, false, 0, false)
+  @Published var sessions: [Session] = []
+  @Published var hasBattery = true
+  @Published var onBattery = false
+  @Published var percent = 100
+  @Published var thermal: ProcessInfo.ThermalState = .nominal
+  var setMode: (Mode) -> Void = { _ in }
+  var quit: () -> Void = {}
+
+  var batteryLine: String { batteryText(onBattery, percent) }
+  var heatLine: String { heatText(thermal) }
+}
+
+private struct RowStyle: ButtonStyle {
+  @State private var hovering = false
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .padding(.horizontal, 8)
+      .padding(.vertical, 5)
+      .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+      .background(
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.07 : 0))
+      )
+      .contentShape(Rectangle())
+      .onHover { hovering = $0 }
+  }
+}
+
+private struct Caption: View {
+  let text: String
+
+  var body: some View {
+    Text(text.uppercased())
+      .font(.system(size: 10, weight: .semibold))
+      .foregroundColor(.secondary)
+      .padding(.horizontal, 8)
+      .accessibilityAddTraits(.isHeader)
+  }
+}
+
+private struct InfoRow: View {
+  let symbol: String
+  let text: String
+  var tint: Color = .secondary
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: symbol)
+        .font(.system(size: 12))
+        .foregroundColor(tint)
+        .frame(width: 20)
+      Text(text)
+        .font(.system(size: 12))
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 8)
+    .frame(minHeight: 24)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct PanelView: View {
+  @ObservedObject var model: PanelModel
+
+  private var isOn: Binding<Bool> {
+    Binding(get: { model.mode != .off }, set: { model.setMode($0 ? model.lastOn : .off) })
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header
+        .padding(.horizontal, 8)
+        .padding(.bottom, 12)
+      Divider().padding(.horizontal, 8)
+      modes.padding(.vertical, 8)
+      if model.mode == .agents {
+        Divider().padding(.horizontal, 8)
+        sessions.padding(.vertical, 8)
+      }
+      Divider().padding(.horizontal, 8)
+      conditions.padding(.vertical, 10)
+      Divider().padding(.horizontal, 8)
+      quit.padding(.top, 6)
+    }
+    .padding(8)
+    .padding(.vertical, 4)
+    .frame(width: 300)
+  }
+
+  private var header: some View {
+    let tint: Color = model.mode == .off ? .gray : .accentColor
+    return HStack(alignment: .top, spacing: 10) {
+      Image(systemName: "cup.and.saucer.fill")
+        .font(.system(size: 15, weight: .medium))
+        .foregroundColor(.white)
+        .frame(width: 30, height: 30)
+        .background(
+          RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(tint.opacity(model.mode != .off && !model.decision.block ? 0.55 : 1))
+        )
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        HStack {
+          Text("Double Espresso")
+            .font(.system(size: 13, weight: .semibold))
+          Spacer(minLength: 8)
+          Toggle("", isOn: isOn)
+            .toggleStyle(SwitchToggleStyle())
+            .labelsHidden()
+            .accessibilityLabel("Keep the Mac awake with the lid closed")
+        }
+        .frame(height: 30)
+        Text(model.decision.status)
+          .font(.system(size: 12, weight: .medium))
+        Text(model.decision.detail)
+          .font(.system(size: 11))
+          .foregroundColor(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private var modes: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Caption(text: "Keep awake").padding(.bottom, 2)
+      modeRow(.always, "Always", "Stays awake until you turn it off")
+      modeRow(.agents, "While Claude Code is working", "Sleeps once every session is done")
+    }
+  }
+
+  private func modeRow(_ mode: Mode, _ title: String, _ detail: String) -> some View {
+    let selected = model.lastOn == mode
+    let on = model.mode != .off
+    return Button(action: { model.setMode(mode) }) {
+      HStack(alignment: .top, spacing: 8) {
+        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+          .font(.system(size: 13))
+          .foregroundColor(selected && on ? .accentColor : .secondary)
+          .frame(width: 20, height: 16)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(title)
+            .font(.system(size: 13))
+            .foregroundColor(on ? .primary : .secondary)
+          Text(detail)
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+        }
+        Spacer(minLength: 0)
+      }
+    }
+    .buttonStyle(RowStyle())
+    .accessibilityLabel("\(title): \(detail)")
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private var sessions: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Caption(text: "Claude Code").padding(.bottom, 2)
+      if model.sessions.isEmpty {
+        Text("No sessions working")
+          .font(.system(size: 12))
+          .foregroundColor(.secondary)
+          .padding(.leading, 36)
+          .frame(minHeight: 24)
+      }
+      ForEach(model.sessions) { session in
+        HStack(spacing: 8) {
+          Image(systemName: "circle.fill")
+            .font(.system(size: 7))
+            .foregroundColor(.green)
+            .frame(width: 20)
+          Text(session.name)
+            .font(.system(size: 12))
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Spacer(minLength: 8)
+          Text(workingText(session.age))
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+            .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 24)
+        .accessibilityElement(children: .combine)
+      }
+    }
+  }
+
+  private var conditions: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      if model.hasBattery {
+        InfoRow(
+          symbol: model.onBattery ? (model.percent < 30 ? "battery.25" : "battery.100") : "bolt.fill",
+          text: model.batteryLine,
+          tint: model.onBattery && model.percent < batteryCutoff ? .red : .secondary)
+      }
+      InfoRow(
+        symbol: "thermometer", text: model.heatLine,
+        tint: [.serious, .critical].contains(model.thermal) ? .orange : .secondary)
+    }
+  }
+
+  private var quit: some View {
+    Button(action: model.quit) {
+      HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Quit Double Espresso").font(.system(size: 13))
+          Text("Sleep goes back to normal")
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+        }
+        Spacer(minLength: 8)
+        Text("\u{2318}Q")
+          .font(.system(size: 12))
+          .foregroundColor(.secondary)
+      }
+    }
+    .buttonStyle(RowStyle())
+    .keyboardShortcut("q")
+    .accessibilityLabel("Quit Double Espresso. Sleep goes back to normal")
+  }
+}

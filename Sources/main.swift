@@ -1,5 +1,6 @@
 import AppKit
 import IOKit.ps
+import SwiftUI
 
 let homeDir = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
 let settingsPath = homeDir + "/.claude/settings.json"
@@ -41,19 +42,22 @@ let setEnabled = { (on: Bool) -> Void in
   _ = run(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"])
 }
 
-let battery = { () -> (onBattery: Bool, percent: Int) in
+let battery = { () -> (present: Bool, onBattery: Bool, percent: Int) in
   let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
   let list = IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef]
-  guard let src = list.first,
-        let d = IOPSGetPowerSourceDescription(info, src)?.takeUnretainedValue() as? [String: Any]
-  else { return (false, 100) }
-  return (d[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue,
+  guard let d = list.lazy
+    .compactMap({ IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] })
+    .first(where: { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType })
+  else { return (false, false, 100) }
+  return (true, d[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue,
           d[kIOPSCurrentCapacityKey] as? Int ?? 100)
 }
 
 final class App: NSObject, NSApplicationDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   let defaults = UserDefaults.standard
+  let model = PanelModel()
+  let popover = NSPopover()
   var activity: NSObjectProtocol?
   var status = ""
 
@@ -61,11 +65,15 @@ final class App: NSObject, NSApplicationDelegate {
     if let stored = defaults.string(forKey: "mode"), let m = Mode(rawValue: stored) { return m }
     return readEnabled() ? .always : .off
   }() {
-    didSet { defaults.set(mode.rawValue, forKey: "mode") }
+    didSet { if mode != oldValue { defaults.set(mode.rawValue, forKey: "mode") } }
   }
 
   lazy var lastOn: Mode = Mode(rawValue: defaults.string(forKey: "lastOnMode") ?? "") ?? .always {
-    didSet { defaults.set(lastOn.rawValue, forKey: "lastOnMode") }
+    didSet { if lastOn != oldValue { defaults.set(lastOn.rawValue, forKey: "lastOnMode") } }
+  }
+
+  lazy var batteryOff: Bool = defaults.bool(forKey: "batteryOff") {
+    didSet { if batteryOff != oldValue { defaults.set(batteryOff, forKey: "batteryOff") } }
   }
 
   func applicationDidFinishLaunching(_: Notification) {
@@ -73,7 +81,12 @@ final class App: NSObject, NSApplicationDelegate {
     item.button?.target = self
     item.button?.action = #selector(clicked)
     item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-    Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
+    model.setMode = { [weak self] in self?.setMode($0) }
+    model.quit = { NSApp.terminate(nil) }
+    popover.behavior = .transient
+    popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
+    let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
+    RunLoop.main.add(timer, forMode: .common)
     tick()
   }
 
@@ -81,18 +94,23 @@ final class App: NSObject, NSApplicationDelegate {
     if readEnabled() { setEnabled(false) }
   }
 
-  func workingCount() -> Int {
+  func sessions() -> [Session] {
     let fm = FileManager.default
     let dir = stateDir + "/active"
     let now = Date()
-    var ages: [TimeInterval] = []
+    var found: [Session] = []
     for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
       let path = dir + "/" + name
-      guard let modified = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { continue }
-      let age = now.timeIntervalSince(modified)
-      if age >= sessionMaxAge { try? fm.removeItem(atPath: path) } else { ages.append(age) }
+      guard let attributes = try? fm.attributesOfItem(atPath: path),
+            let modified = attributes[.modificationDate] as? Date else { continue }
+      if now.timeIntervalSince(modified) >= sessionMaxAge { try? fm.removeItem(atPath: path); continue }
+      let cwd = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+      let started = attributes[.creationDate] as? Date ?? modified
+      found.append(Session(
+        id: name, name: sessionName(cwd.trimmingCharacters(in: .whitespacesAndNewlines)),
+        age: now.timeIntervalSince(started)))
     }
-    return workingSessions(ages)
+    return found.sorted { $0.age > $1.age }
   }
 
   var steam: CGFloat = -1
@@ -103,12 +121,23 @@ final class App: NSObject, NSApplicationDelegate {
     try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: stateDir + "/heartbeat", contents: nil)
     let b = battery()
-    let hot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
-    let d = decide(mode, b.onBattery, b.percent, hot, workingCount(), false)
+    let thermal = ProcessInfo.processInfo.thermalState
+    let hot = [.serious, .critical].contains(thermal)
+    let working = sessions()
+    let d = decide(mode, b.onBattery, b.percent, hot, working.count, batteryOff)
+    if mode != .off && d.mode == .off { batteryOff = true }
     mode = d.mode
     if d.block != readEnabled() { setEnabled(d.block) }
     status = d.status
     level = CGFloat(steamLevel(mode, d.block))
+    model.mode = mode
+    model.lastOn = lastOn
+    model.decision = d
+    model.sessions = working
+    model.hasBattery = b.present
+    model.onBattery = b.onBattery
+    model.percent = b.percent
+    model.thermal = thermal
     refresh()
   }
 
@@ -146,10 +175,13 @@ final class App: NSObject, NSApplicationDelegate {
     guard alert("Add Claude Code hooks?",
                 "This adds 4 small hooks to ~/.claude/settings.json so Double Espresso can tell when Claude Code is working. A backup is saved as settings.json.double-espresso-backup.",
                 buttons: ["Add hooks", "Cancel"]) else { return false }
+    guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh") else {
+      _ = alert("Couldn't add hooks", "Double Espresso is missing a file. Reinstall it, then try again.")
+      return false
+    }
     let hookPath = stateDir + "/hook.sh"
     let updated = addingHooks(parsed, hookPath)
-    guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh"),
-          let out = try? JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+    guard let out = try? JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
           String(data: out, encoding: .utf8)?.contains(hookMarker) == true
     else {
       _ = alert("Couldn't add hooks", "Couldn't add hooks: ~/.claude/settings.json has an unexpected hooks layout. Nothing was changed.")
@@ -173,38 +205,21 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   func setMode(_ new: Mode) {
-    if new == mode { return }
-    if new == .agents && !hooksReady() { return }
-    mode = new
+    if new == .agents && mode != .agents && !hooksReady() { return tick() }
     if new != .off { lastOn = new }
+    if new != mode {
+      mode = new
+      batteryOff = false
+    }
     tick()
   }
 
-  @objc func pick(_ sender: NSMenuItem) {
-    if let raw = sender.representedObject as? String, let m = Mode(rawValue: raw) { setMode(m) }
-  }
-
   @objc func clicked() {
-    if NSApp.currentEvent?.type == .rightMouseUp {
-      let menu = NSMenu()
-      for (m, title) in [(Mode.off, "Off"), (.always, "Always awake with lid closed"), (.agents, "Awake while Claude Code is working")] {
-        let mi = menu.addItem(withTitle: title, action: #selector(pick(_:)), keyEquivalent: "")
-        mi.target = self
-        mi.representedObject = m.rawValue
-        mi.state = m == mode ? .on : .off
-      }
-      menu.addItem(.separator())
-      let line = NSMenuItem(title: status, action: nil, keyEquivalent: "")
-      line.isEnabled = false
-      menu.addItem(line)
-      menu.addItem(.separator())
-      menu.addItem(withTitle: "Quit Double Espresso", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-      item.menu = menu
-      item.button?.performClick(nil)
-      item.menu = nil
-      return
-    }
-    setMode(toggled(mode, lastOn))
+    guard let button = item.button else { return }
+    if popover.isShown { popover.performClose(nil); return }
+    tick()
+    NSApp.activate(ignoringOtherApps: true)
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
   }
 }
 

@@ -56,6 +56,11 @@ let durationText = { (seconds: TimeInterval) -> String in
   return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
 }
 
+let workingText = { (age: TimeInterval) -> String in
+  let duration = durationText(age)
+  return duration == "just now" ? "working \u{00B7} just now" : "working \(duration)"
+}
+
 let heatText = { (state: ProcessInfo.ThermalState) -> String in
   switch state {
   case .nominal: return "Normal temperature"
@@ -70,14 +75,6 @@ let batteryText = { (onBattery: Bool, percent: Int) -> String in
 }
 
 let sessionMaxAge: TimeInterval = 1800
-
-let workingSessions = { (ages: [TimeInterval]) -> Int in
-  ages.filter { $0 < sessionMaxAge }.count
-}
-
-let toggled = { (current: Mode, lastOn: Mode) -> Mode in
-  current == .off ? lastOn : .off
-}
 
 let steamLevel = { (mode: Mode, block: Bool) -> Double in
   mode == .off ? 0 : (block ? 1 : 0.35)

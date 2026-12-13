@@ -41,6 +41,9 @@ precondition(durationText(3600) == "1 h")
 precondition(durationText(3900) == "1 h 5 min")
 precondition(durationText(7200) == "2 h")
 
+precondition(workingText(5) == "working \u{00B7} just now")
+precondition(workingText(720) == "working 12 min")
+
 precondition(heatText(.nominal) == "Normal temperature")
 precondition(heatText(.fair) == "Mac is warm")
 precondition(heatText(.serious) == "Paused: Mac is hot")
@@ -48,14 +51,6 @@ precondition(heatText(.critical) == "Paused: Mac is hot")
 
 precondition(batteryText(true, 82) == "82% on battery \u{00B7} turns off below 15%")
 precondition(batteryText(false, 82) == "82% \u{00B7} charging")
-
-precondition(workingSessions([0, 1799, 1800, 5000]) == 2)
-precondition(workingSessions([]) == 0)
-
-precondition(toggled(.off, .agents) == .agents)
-precondition(toggled(.off, .always) == .always)
-precondition(toggled(.always, .always) == .off)
-precondition(toggled(.agents, .agents) == .off)
 
 precondition(steamLevel(.off, false) == 0)
 precondition(steamLevel(.always, true) == 1)
