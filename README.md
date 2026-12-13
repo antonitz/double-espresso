@@ -56,7 +56,7 @@ Click the cup (either button) to open the panel. Click outside it or press Esc t
 
 ## Security
 
-To toggle without a password prompt, `install.sh` adds `/etc/sudoers.d/double-espresso`:
+To toggle without a password prompt, setup (`double-espresso-setup`, or `setup.sh` via `./install.sh`) adds `/etc/sudoers.d/double-espresso`:
 
 ```
 <you> ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
@@ -70,15 +70,16 @@ Setup also installs a watchdog that runs as root:
 - Every 30 seconds it checks whether sleep is disabled. If it is, and `~/.double-espresso/heartbeat` hasn't been touched for 90 seconds, it runs `pmset -a disablesleep 0`.
 - It only reads the file's modification time. It never reads the file's contents or runs anything from your home folder.
 
-Claude Code hooks are added to `~/.claude/settings.json` only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/`. `./uninstall.sh` removes them (other hooks are left alone).
+Claude Code hooks are added to `~/.claude/settings.json` only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/`; each marker holds the session's project folder path, readable only by you. `./uninstall.sh` removes them (other hooks are left alone).
 
 ## Uninstall
 
 ```bash
-./uninstall.sh
+./uninstall.sh                # from a clone
+double-espresso-uninstall     # Homebrew (older formula versions: run ./uninstall.sh from a clone)
 ```
 
-This restores normal sleep and removes the app, the login item, the Claude Code hooks, the watchdog, `~/.double-espresso` and the sudoers rule.
+This restores normal sleep and removes the app, the login item, the Claude Code hooks, the watchdog, `~/.double-espresso` and the sudoers rule. The backup `~/.claude/settings.json.double-espresso-backup` is left in place; delete it if you don't need it.
 
 ## Develop
 
