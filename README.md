@@ -58,7 +58,7 @@ Turn on "Send alerts to my phone" in the panel to get a push notification throug
 - it turned itself off because the battery is below 15%;
 - an "Always" timer ended.
 
-The first time, a dialog shows a random topic (`de-` plus 26 letters and digits). Install the free ntfy app on your phone and subscribe to it. The topic is kept in your login keychain and is never logged. Anyone who knows the topic can read your alerts, so don't share it. "Copy topic" in the panel copies it again, and "Send test" sends a test alert.
+The first time, a dialog shows a random topic (`de-` plus 26 letters and digits). Install the free ntfy app on your phone and subscribe to it. The topic is kept in `~/.double-espresso/alerts-topic`, readable only by you, and is never logged. Anyone who knows the topic can read your alerts, so don't share it. "Copy topic" in the panel copies it again, and "Send test" sends a test alert.
 
 Alerts only say which agent and which folder, never code or prompts. They are sent over HTTPS to `https://ntfy.sh`. To use your own ntfy server: `defaults write io.github.antonitz.double-espresso ntfyServer https://ntfy.example.com` (https only). If an alert can't be sent, the panel says "Last alert didn't send".
 

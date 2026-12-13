@@ -56,24 +56,17 @@ let run = { (args: [String]) -> String in
   return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
 }
 
-let ntfyService = "io.github.antonitz.double-espresso.ntfy"
-let keychainQuery = { () -> [String: Any] in
-  [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: ntfyService, kSecAttrAccount as String: "topic"]
-}
+let topicPath = stateDir + "/alerts-topic"
 
 let storedTopic = { () -> String? in
-  var query = keychainQuery()
-  query[kSecReturnData as String] = true
-  query[kSecMatchLimit as String] = kSecMatchLimitOne
-  var item: CFTypeRef?
-  guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-  return String(data: data, encoding: .utf8)
+  (try? String(contentsOfFile: topicPath, encoding: .utf8)).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 let saveTopic = { (topic: String) -> Bool in
-  var query = keychainQuery()
-  query[kSecValueData as String] = Data(topic.utf8)
-  return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+  let mask = umask(0o077)
+  defer { umask(mask) }
+  try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
+  return FileManager.default.createFile(atPath: topicPath, contents: Data(topic.utf8), attributes: [.posixPermissions: 0o600])
 }
 
 let clock = { (date: Date) -> String in
@@ -223,7 +216,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 "Install the free ntfy app on your phone and subscribe to this topic:\n\n\(topic)\n\nAnyone who knows the topic can read your alerts. Alerts only say which agent and folder, never code or prompts.",
                 buttons: ["Copy topic & turn on", "Cancel"]) else { return }
     guard saveTopic(topic) else {
-      _ = alert("Couldn't turn on phone alerts", "The topic couldn't be saved to your keychain.")
+      _ = alert("Couldn't turn on phone alerts", "The topic couldn't be saved.")
       return
     }
     copyTopic()
