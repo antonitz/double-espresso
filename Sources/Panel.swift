@@ -48,7 +48,7 @@ private struct FocusRing: ViewModifier {
         .focused($focused)
         .overlay(
           RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .stroke(Color.accentColor, lineWidth: 2)
+            .strokeBorder(Color.accentColor, lineWidth: 2)
             .opacity(focused ? 1 : 0)
         )
     }

@@ -152,9 +152,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.charging = b.charging
     model.percent = b.percent
     model.thermal = thermal
-    DispatchQueue.main.async { [self] in
-      if let size = popover.contentViewController?.view.fittingSize { popover.contentSize = size }
-    }
+    DispatchQueue.main.async { [self] in fitPopover() }
     refresh()
   }
 
@@ -236,6 +234,15 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     mode = new
     applyFailed = .distantPast
     tick()
+  }
+
+  func fitPopover() {
+    guard let size = popover.contentViewController?.view.fittingSize, size != popover.contentSize else { return }
+    popover.contentSize = size
+  }
+
+  func popoverWillShow(_: Notification) {
+    fitPopover()
   }
 
   func popoverDidClose(_: Notification) {
