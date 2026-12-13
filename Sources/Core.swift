@@ -52,31 +52,44 @@ let parseSettings = { (data: Data?) -> [String: Any]? in
 
 let removingHooks = { (settings: [String: Any]) -> [String: Any] in
   guard let hooks = settings["hooks"] as? [String: Any] else { return settings }
-  var result = settings
+  var changed = false
   var kept: [String: Any] = [:]
   for (event, value) in hooks {
     guard let groups = value as? [[String: Any]] else { kept[event] = value; continue }
+    var eventChanged = false
     let cleaned = groups.compactMap { group -> [String: Any]? in
       guard let entries = group["hooks"] as? [[String: Any]] else { return group }
       let remaining = entries.filter { !(($0["command"] as? String) ?? "").contains(hookMarker) }
+      if remaining.count == entries.count { return group }
+      eventChanged = true
       if remaining.isEmpty { return nil }
       var copy = group
       copy["hooks"] = remaining
       return copy
     }
+    if !eventChanged { kept[event] = value; continue }
+    changed = true
     if !cleaned.isEmpty { kept[event] = cleaned }
   }
+  if !changed { return settings }
+  var result = settings
   result["hooks"] = kept.isEmpty ? nil : kept
   return result
 }
 
 let addingHooks = { (settings: [String: Any], hookPath: String) -> [String: Any] in
-  var result = removingHooks(settings)
-  var hooks = result["hooks"] as? [String: Any] ?? [:]
   let entries: [(String, String?, String)] = [
     ("UserPromptSubmit", nil, "start"), ("PreToolUse", "*", "start"),
     ("Stop", nil, "stop"), ("SessionEnd", nil, "stop"),
   ]
+  if let raw = settings["hooks"] {
+    guard let existing = raw as? [String: Any] else { return settings }
+    for (event, _, _) in entries {
+      if let value = existing[event], !(value is [[String: Any]]) { return settings }
+    }
+  }
+  var result = removingHooks(settings)
+  var hooks = result["hooks"] as? [String: Any] ?? [:]
   for (event, matcher, action) in entries {
     var group: [String: Any] = ["hooks": [["type": "command", "command": "sh '\(hookPath)' \(action)"]]]
     if let matcher = matcher { group["matcher"] = matcher }

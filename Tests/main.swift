@@ -56,6 +56,14 @@ let mixedOut = (removingHooks(mixed)["hooks"] as! [String: [[String: Any]]])["St
 precondition(mixedOut.count == 1 && (mixedOut[0]["hooks"] as! [[String: Any]]).count == 1)
 let odd: [String: Any] = ["hooks": "nope"]
 precondition(removingHooks(odd)["hooks"] as? String == "nope")
+precondition(addingHooks(odd, p)["hooks"] as? String == "nope")
+let oddEvent: [String: Any] = ["hooks": ["Stop": "x"]]
+precondition(((addingHooks(oddEvent, p)["hooks"] as! [String: Any])["Stop"] as? String) == "x")
+precondition((addingHooks(oddEvent, p)["hooks"] as! [String: Any]).count == 1)
+let userEmpty: [String: Any] = ["hooks": ["Notification": [[String: Any]](), "Stop": [["hooks": [[String: Any]]()]]]]
+let keptEmpty = removingHooks(userEmpty)["hooks"] as! [String: [[String: Any]]]
+precondition(keptEmpty["Notification"]!.isEmpty)
+precondition((keptEmpty["Stop"]![0]["hooks"] as! [[String: Any]]).isEmpty)
 precondition(parseSettings(nil)!.isEmpty)
 precondition(parseSettings("{".data(using: .utf8)) == nil)
 precondition(parseSettings("[]".data(using: .utf8)) == nil)
