@@ -3,6 +3,7 @@
 # If lid-close sleep is disabled and the app's heartbeat is stale, turn sleep back on.
 # Only stats the heartbeat file; never reads it or runs anything from the user's home.
 PMSET="${PMSET:-/usr/bin/pmset}"
+[ "$(id -u)" = 0 ] && PMSET=/usr/bin/pmset
 hb="${1:-}"
 max="${2:-90}"
 "$PMSET" -g 2>/dev/null | grep -Eq '^[[:space:]]*SleepDisabled[[:space:]]+1([[:space:]]|$)' || exit 0

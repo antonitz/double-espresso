@@ -4,19 +4,21 @@
 set -euo pipefail
 APP="$1"
 
-RULE=$(mktemp)
-echo "$USER ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1" > "$RULE"
-visudo -cf "$RULE" >/dev/null
 echo "Installing sudoers rule (allows only 'pmset -a disablesleep 0|1')..."
-sudo install -m 440 -o root -g wheel "$RULE" /etc/sudoers.d/double-espresso
-rm -f "$RULE"
+# Root-owned temp in sudoers.d; the "." in its name makes sudo ignore it until it's validated and moved.
+RULE=$(sudo mktemp /etc/sudoers.d/.double-espresso.XXXXXX)
+echo "$(id -un) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1" | sudo tee "$RULE" >/dev/null
+sudo visudo -cf "$RULE" >/dev/null || { sudo rm -f "$RULE"; exit 1; }
+sudo chmod 440 "$RULE"
+sudo mv -f "$RULE" /etc/sudoers.d/double-espresso
 
 LABEL=io.github.antonitz.double-espresso.watchdog
 HELPER=/Library/PrivilegedHelperTools/double-espresso-watchdog
 DAEMON=/Library/LaunchDaemons/$LABEL.plist
 HB=$(printf '%s' "$HOME/.double-espresso/heartbeat" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
-PLIST=$(mktemp)
-cat > "$PLIST" <<EOF
+echo "Installing watchdog (turns sleep back on if the app stops running)..."
+PLIST=$(sudo mktemp /tmp/double-espresso.XXXXXX)
+sudo tee "$PLIST" >/dev/null <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -31,12 +33,11 @@ cat > "$PLIST" <<EOF
   <key>RunAtLoad</key><true/>
 </dict></plist>
 EOF
-plutil -lint "$PLIST" >/dev/null
-echo "Installing watchdog (turns sleep back on if the app stops running)..."
+sudo plutil -lint "$PLIST" >/dev/null || { sudo rm -f "$PLIST"; exit 1; }
 [ -d /Library/PrivilegedHelperTools ] || sudo install -d -m 1755 -o root -g wheel /Library/PrivilegedHelperTools
 sudo install -m 755 -o root -g wheel "$APP/Contents/Resources/watchdog.sh" "$HELPER"
 sudo install -m 644 -o root -g wheel "$PLIST" "$DAEMON"
-rm -f "$PLIST"
+sudo rm -f "$PLIST"
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
 sudo launchctl bootstrap system "$DAEMON" || { sleep 1; sudo launchctl bootstrap system "$DAEMON"; }
 

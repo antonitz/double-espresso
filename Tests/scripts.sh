@@ -41,6 +41,11 @@ hook '{
 [ -f "$A/multi-1" ] || fail hook_multiline; ok hook_multiline
 rm -f "$A/multi-1"
 
+hook '{"session_id":"real-1","cwd":"/Users/x/Real","tool_name":"Bash","tool_input":{"command":"x","session_id":"fake-2","cwd":"/Users/x/Fake"}}' start
+[ "$(ls "$A")" = "real-1" ] && [ "$(cat "$A/real-1")" = "/Users/x/Real" ] || fail hook_tool_input; ok hook_tool_input
+[ "$(stat -f %Lp "$A/real-1")" = 600 ] || fail hook_umask; ok hook_umask
+rm -f "$A/real-1"
+
 hook 'not json' start
 [ -z "$(ls "$A" 2>/dev/null)" ] || fail hook_garbage; ok hook_garbage
 
@@ -56,3 +61,12 @@ touch -t "$(date -v-5M +%Y%m%d%H%M.%S)" "$T/hb"
 wd 0; [ ! -s "$CALLS" ] || fail wd_enabled; ok wd_enabled
 rm -f "$T/hb"
 wd 1; grep -q -- '-a disablesleep 0' "$CALLS" || fail wd_missing; ok wd_missing
+
+mkdir -p "$T/bin"; printf '#!/bin/sh\necho 0\n' > "$T/bin/id"; chmod +x "$T/bin/id"
+cat > "$T/spy" <<'SPY'
+#!/bin/sh
+echo called > "$T/spied"
+SPY
+chmod +x "$T/spy"; touch "$T/hb"
+T="$T" PATH="$T/bin:$PATH" PMSET="$T/spy" sh "$ROOT/Sources/watchdog.sh" "$T/hb"
+[ ! -e "$T/spied" ] || fail wd_root_ignores_pmset; ok wd_root_ignores_pmset
