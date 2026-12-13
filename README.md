@@ -33,17 +33,24 @@ Setup asks for your password once to install a sudoers rule (see [Security](#sec
 
 | Icon | Meaning |
 |---|---|
-| ☕ cup, no steam | Normal: closing the lid sleeps the Mac |
-| ☕ cup with rising steam | Double Espresso: the Mac stays awake with the lid closed |
+| ☕ cup, no steam | Off: closing the lid sleeps the Mac |
+| ☕ cup with rising steam | Awake: the Mac stays awake with the lid closed |
+| ☕ cup with short wisps | Waiting: "while Claude Code is working" mode with nothing running, or paused because the Mac is hot |
 
-- **Left-click** to toggle.
-- **Right-click** to quit.
+- **Left-click** to switch on or off. Switching on uses the last mode you picked (the first time: Always).
+- **Right-click** for the menu:
+  - **Off**
+  - **Always awake with lid closed**
+  - **Awake while Claude Code is working:** the Mac stays awake only while a Claude Code session is working, then sleeps as normal. The first time you pick it, a dialog asks before adding 4 small hooks to `~/.claude/settings.json` (a backup is saved as `settings.json.double-espresso-backup`).
+  - A status line, for example "Claude Code: 2 sessions working" or "Paused: Mac is hot".
+  - **Quit Double Espresso**
 
 ## Safety
 
 - **Battery cutoff:** when on battery below 15%, it switches itself off automatically.
-- **Heat:** a closed, awake laptop in a bag can get hot. Turn it off once you're done.
-- **The setting persists.** Quitting the app or restarting the Mac does *not* turn it off. Toggle it off first, or run `sudo pmset -a disablesleep 0`.
+- **Heat:** a closed, awake laptop in a bag can get hot. When the Mac reports serious heat, Double Espresso lets it sleep, and resumes when it cools down.
+- **Quitting turns sleep back on.** If the app crashes or is force-quit, a small watchdog turns sleep back on within about 2 minutes. This also covers a restart. Your chosen mode is kept and resumes when the app starts again.
+- To reset by hand: `sudo pmset -a disablesleep 0`.
 
 ## Security
 
@@ -55,13 +62,21 @@ To toggle without a password prompt, `install.sh` adds `/etc/sudoers.d/double-es
 
 The rule allows exactly those two commands and nothing else. It is validated with `visudo` before it's installed.
 
+Setup also installs a watchdog that runs as root:
+
+- `/Library/PrivilegedHelperTools/double-espresso-watchdog` (a short shell script) and `/Library/LaunchDaemons/io.github.antonitz.double-espresso.watchdog.plist`, both owned by root.
+- Every 30 seconds it checks whether sleep is disabled. If it is, and `~/.double-espresso/heartbeat` hasn't been touched for 90 seconds, it runs `pmset -a disablesleep 0`.
+- It only reads the file's modification time. It never reads the file's contents or runs anything from your home folder.
+
+Claude Code hooks are added to `~/.claude/settings.json` only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/`. `./uninstall.sh` removes them (other hooks are left alone).
+
 ## Uninstall
 
 ```bash
 ./uninstall.sh
 ```
 
-This restores normal sleep and removes the app, the login item and the sudoers rule.
+This restores normal sleep and removes the app, the login item, the Claude Code hooks, the watchdog, `~/.double-espresso` and the sudoers rule.
 
 ## Develop
 
@@ -69,10 +84,12 @@ This restores normal sleep and removes the app, the login item and the sudoers r
 ./build.sh   # runs tests, builds build/Double Espresso.app
 ```
 
-- `Sources/Core.swift`: pure logic (parsing `pmset`, the battery cutoff)
+- `Sources/Core.swift`: pure logic (parsing `pmset`, modes, the battery and heat rules, editing hooks)
 - `Sources/Icon.swift`: the espresso cup icon and its steam
 - `Sources/main.swift`: the menu bar app
-- `Tests/main.swift`: tests
+- `Sources/hook.sh`: the Claude Code hook; touches or removes a session marker
+- `Sources/watchdog.sh`: the root watchdog script
+- `Tests/main.swift`, `Tests/scripts.sh`: tests
 
 ## License
 
