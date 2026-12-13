@@ -1,11 +1,5 @@
 import SwiftUI
 
-struct Session: Identifiable {
-  let id: String
-  let name: String
-  let age: TimeInterval
-}
-
 final class PanelModel: ObservableObject {
   @Published var mode: Mode = .off
   @Published var lastOn: Mode = .always
@@ -13,12 +7,13 @@ final class PanelModel: ObservableObject {
   @Published var sessions: [Session] = []
   @Published var hasBattery = true
   @Published var onBattery = false
+  @Published var charging = false
   @Published var percent = 100
   @Published var thermal: ProcessInfo.ThermalState = .nominal
   var setMode: (Mode) -> Void = { _ in }
   var quit: () -> Void = {}
 
-  var batteryLine: String { batteryText(onBattery, percent) }
+  var batteryLine: String { batteryText(onBattery, charging, percent) }
   var heatLine: String { heatText(thermal) }
 }
 
@@ -203,7 +198,7 @@ struct PanelView: View {
     VStack(alignment: .leading, spacing: 2) {
       if model.hasBattery {
         InfoRow(
-          symbol: model.onBattery ? (model.percent < 30 ? "battery.25" : "battery.100") : "bolt.fill",
+          symbol: model.onBattery ? (model.percent < 30 ? "battery.25" : "battery.100") : model.charging ? "bolt.fill" : "power",
           text: model.batteryLine,
           tint: model.onBattery && model.percent < batteryCutoff ? .red : .secondary)
       }

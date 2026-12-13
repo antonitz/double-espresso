@@ -49,8 +49,20 @@ precondition(heatText(.fair) == "Mac is warm")
 precondition(heatText(.serious) == "Paused: Mac is hot")
 precondition(heatText(.critical) == "Paused: Mac is hot")
 
-precondition(batteryText(true, 82) == "82% on battery \u{00B7} turns off below 15%")
-precondition(batteryText(false, 82) == "82% \u{00B7} charging")
+precondition(batteryText(true, false, 82) == "82% on battery \u{00B7} turns off below 15%")
+precondition(batteryText(false, true, 82) == "82% \u{00B7} charging")
+precondition(batteryText(false, false, 100) == "100% \u{00B7} on power adapter")
+
+let now = Date()
+let rows = sessionRows([
+  ("fresh", "/a/young", nil, now.addingTimeInterval(-1799)),
+  ("stale", "/a/old", nil, now.addingTimeInterval(-1800)),
+  ("trim", "  /a/b/wreckon\n", now.addingTimeInterval(-3600), now.addingTimeInterval(-10)),
+], now)
+precondition(rows.stale == ["stale"])
+precondition(rows.rows.map(\.id) == ["trim", "fresh"])
+precondition(rows.rows[0].name == "wreckon" && rows.rows[0].age == 3600)
+precondition(rows.rows[1].name == "young" && rows.rows[1].age == 1799)
 
 precondition(steamLevel(.off, false) == 0)
 precondition(steamLevel(.always, true) == 1)

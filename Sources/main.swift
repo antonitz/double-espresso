@@ -42,23 +42,24 @@ let setEnabled = { (on: Bool) -> Void in
   _ = run(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"])
 }
 
-let battery = { () -> (present: Bool, onBattery: Bool, percent: Int) in
+let battery = { () -> (present: Bool, onBattery: Bool, charging: Bool, percent: Int) in
   let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
   let list = IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef]
   guard let d = list.lazy
     .compactMap({ IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] })
     .first(where: { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType })
-  else { return (false, false, 100) }
+  else { return (false, false, false, 100) }
   return (true, d[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue,
-          d[kIOPSCurrentCapacityKey] as? Int ?? 100)
+          d[kIOPSIsChargingKey] as? Bool ?? false, d[kIOPSCurrentCapacityKey] as? Int ?? 100)
 }
 
-final class App: NSObject, NSApplicationDelegate {
+final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   let defaults = UserDefaults.standard
   let model = PanelModel()
   let popover = NSPopover()
   var activity: NSObjectProtocol?
+  var popoverClosed = Date.distantPast
   var status = ""
 
   lazy var mode: Mode = {
@@ -84,6 +85,7 @@ final class App: NSObject, NSApplicationDelegate {
     model.setMode = { [weak self] in self?.setMode($0) }
     model.quit = { NSApp.terminate(nil) }
     popover.behavior = .transient
+    popover.delegate = self
     popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
     let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(timer, forMode: .common)
@@ -97,20 +99,16 @@ final class App: NSObject, NSApplicationDelegate {
   func sessions() -> [Session] {
     let fm = FileManager.default
     let dir = stateDir + "/active"
-    let now = Date()
-    var found: [Session] = []
-    for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
+    let markers = ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).compactMap { name -> Marker? in
       let path = dir + "/" + name
       guard let attributes = try? fm.attributesOfItem(atPath: path),
-            let modified = attributes[.modificationDate] as? Date else { continue }
-      if now.timeIntervalSince(modified) >= sessionMaxAge { try? fm.removeItem(atPath: path); continue }
-      let cwd = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-      let started = attributes[.creationDate] as? Date ?? modified
-      found.append(Session(
-        id: name, name: sessionName(cwd.trimmingCharacters(in: .whitespacesAndNewlines)),
-        age: now.timeIntervalSince(started)))
+            let modified = attributes[.modificationDate] as? Date else { return nil }
+      let contents = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+      return (name, contents, attributes[.creationDate] as? Date, modified)
     }
-    return found.sorted { $0.age > $1.age }
+    let result = sessionRows(markers, Date())
+    result.stale.forEach { try? fm.removeItem(atPath: dir + "/" + $0) }
+    return result.rows
   }
 
   var steam: CGFloat = -1
@@ -136,6 +134,7 @@ final class App: NSObject, NSApplicationDelegate {
     model.sessions = working
     model.hasBattery = b.present
     model.onBattery = b.onBattery
+    model.charging = b.charging
     model.percent = b.percent
     model.thermal = thermal
     refresh()
@@ -168,6 +167,10 @@ final class App: NSObject, NSApplicationDelegate {
     let fm = FileManager.default
     let existing = fm.contents(atPath: settingsPath)
     if let text = existing.flatMap({ String(data: $0, encoding: .utf8) }), text.contains(hookMarker) { return true }
+    guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh") else {
+      _ = alert("Couldn't add hooks", "Double Espresso is missing a file. Reinstall it, then try again.")
+      return false
+    }
     guard let parsed = parseSettings(existing) else {
       _ = alert("Couldn't read settings", "Couldn't read ~/.claude/settings.json (it isn't valid JSON). Nothing was changed.")
       return false
@@ -175,10 +178,6 @@ final class App: NSObject, NSApplicationDelegate {
     guard alert("Add Claude Code hooks?",
                 "This adds 4 small hooks to ~/.claude/settings.json so Double Espresso can tell when Claude Code is working. A backup is saved as settings.json.double-espresso-backup.",
                 buttons: ["Add hooks", "Cancel"]) else { return false }
-    guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh") else {
-      _ = alert("Couldn't add hooks", "Double Espresso is missing a file. Reinstall it, then try again.")
-      return false
-    }
     let hookPath = stateDir + "/hook.sh"
     let updated = addingHooks(parsed, hookPath)
     guard let out = try? JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
@@ -214,9 +213,15 @@ final class App: NSObject, NSApplicationDelegate {
     tick()
   }
 
+  func popoverDidClose(_: Notification) {
+    popoverClosed = Date()
+  }
+
   @objc func clicked() {
     guard let button = item.button else { return }
     if popover.isShown { popover.performClose(nil); return }
+    // The click that closed the transient popover (mouse-down) must not reopen it (mouse-up).
+    if Date().timeIntervalSince(popoverClosed) < 0.3 { return }
     tick()
     NSApp.activate(ignoringOtherApps: true)
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

@@ -70,11 +70,31 @@ let heatText = { (state: ProcessInfo.ThermalState) -> String in
   }
 }
 
-let batteryText = { (onBattery: Bool, percent: Int) -> String in
-  onBattery ? "\(percent)% on battery \u{00B7} turns off below \(batteryCutoff)%" : "\(percent)% \u{00B7} charging"
+let batteryText = { (onBattery: Bool, charging: Bool, percent: Int) -> String in
+  if onBattery { return "\(percent)% on battery \u{00B7} turns off below \(batteryCutoff)%" }
+  return charging ? "\(percent)% \u{00B7} charging" : "\(percent)% \u{00B7} on power adapter"
 }
 
 let sessionMaxAge: TimeInterval = 1800
+
+struct Session: Identifiable {
+  let id: String
+  let name: String
+  let age: TimeInterval
+}
+
+typealias Marker = (id: String, contents: String, created: Date?, modified: Date)
+
+let sessionRows = { (markers: [Marker], now: Date) -> (rows: [Session], stale: [String]) in
+  var rows: [Session] = []
+  var stale: [String] = []
+  for m in markers {
+    if now.timeIntervalSince(m.modified) >= sessionMaxAge { stale.append(m.id); continue }
+    let name = sessionName(m.contents.trimmingCharacters(in: .whitespacesAndNewlines))
+    rows.append(Session(id: m.id, name: name, age: now.timeIntervalSince(m.created ?? m.modified)))
+  }
+  return (rows.sorted { $0.age > $1.age }, stale)
+}
 
 let steamLevel = { (mode: Mode, block: Bool) -> Double in
   mode == .off ? 0 : (block ? 1 : 0.35)

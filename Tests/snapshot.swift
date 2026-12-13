@@ -29,6 +29,7 @@ enum Snapshot {
     let states: [(String, PanelModel)] = [
       ("off", state(.off) { _ in }),
       ("always", state(.always) { $0.onBattery = false; $0.percent = 100 }),
+      ("always-charging", state(.always) { $0.onBattery = false; $0.charging = true; $0.percent = 64 }),
       ("agents-idle", state(.agents) { _ in }),
       ("agents-2-sessions", state(.agents) {
         $0.sessions = [
