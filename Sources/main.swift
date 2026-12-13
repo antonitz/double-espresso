@@ -185,6 +185,10 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       guard let self else { return }
       send(approvalAlert($0, approvals.host))
     }
+    approvals.onSignIn = { [weak self] in
+      guard let self else { return }
+      send(signInAlert($0.account, $0.id, approvals.host))
+    }
     approvals.onDecision = { [weak self] in self?.showApprovals() }
     model.quit = { NSApp.terminate(nil) }
     popover.behavior = .transient
@@ -352,6 +356,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.approvalsOn = approvalsOn
     model.approvalsClaude = approvalsClaude
     model.approvalStatus = approvalStatusText(approvals.tailscaleOK, approvals.serverOK, approvals.last)
+    model.reauth = approvals.reauth != nil
   }
 
   func setApprovals(_ on: Bool) {

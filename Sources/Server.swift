@@ -6,28 +6,74 @@ let tailscaleCLI = { () -> String? in
     .first { FileManager.default.isExecutableFile(atPath: $0) }
 }
 
-let runTool = { (args: [String]) -> (status: Int32, out: Data, err: String) in
+func runTool(_ args: [String], input: Data? = nil, environment: [String: String]? = nil, timeout: TimeInterval = 15) -> (status: Int32, out: Data, err: String) {
   let p = Process()
-  let out = Pipe(), err = Pipe()
+  let out = Pipe(), err = Pipe(), stdin = Pipe()
   p.executableURL = URL(fileURLWithPath: args[0])
   p.arguments = Array(args.dropFirst())
-  p.standardInput = FileHandle.nullDevice
+  p.standardInput = input == nil ? FileHandle.nullDevice as Any : stdin
   p.standardOutput = out
   p.standardError = err
+  if let environment { p.environment = environment }
   do { try p.run() } catch { return (-1, Data(), error.localizedDescription) }
-  DispatchQueue.global().asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
+  DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
+  if let input {
+    _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    try? stdin.fileHandleForWriting.write(contentsOf: input)
+    try? stdin.fileHandleForWriting.close()
+  }
   let data = out.fileHandleForReading.readDataToEndOfFile()
   let message = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
   p.waitUntilExit()
   return (p.terminationStatus, data, message)
 }
 
+let randomHex = { () -> String? in
+  var bytes = [UInt8](repeating: 0, count: 16)
+  guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+  return bytes.map { String(format: "%02x", $0) }.joined()
+}
+
+let reauthScript = { () -> String? in
+  [homeDir + "/.local/bin/reauth", homeDir + "/.claude/scripts/reauth"].first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+let reauthFolder: String = {
+  var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+  return confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 ? String(cString: buffer) + "reauth" : ""
+}()
+
+struct SignIn {
+  let pid: Int32
+  let id: String
+  let token: String
+  let account: String
+  let link: String
+  let expires: Date
+
+  var live: Bool { expires > Date() && kill(pid, 0) == 0 }
+}
+
+let pendingSignIn = { () -> (pid: Int32, account: String, link: String, expires: Date)? in
+  let fm = FileManager.default
+  let read = { (name: String, limit: Int) -> String? in
+    FileHandle(forReadingAtPath: "\(reauthFolder)/\(name)").map { String(decoding: $0.readData(ofLength: limit), as: UTF8.self) }
+  }
+  guard !reauthFolder.isEmpty, let pid = read("pid", 32).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }), pid > 1,
+        let modified = (try? fm.attributesOfItem(atPath: reauthFolder + "/pid"))?[.modificationDate] as? Date,
+        String(decoding: runTool(["/bin/ps", "-p", String(pid), "-o", "command="]).out, as: UTF8.self).contains("auth login"),
+        let account = read("account", 512)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        account.range(of: "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$", options: .regularExpression) != nil,
+        let link = read("out", 65536).flatMap(reauthLink) else { return nil }
+  return (pid, account, link, modified.addingTimeInterval(reauthTTL))
+}
+
 final class HTTPServer {
   private var listener: NWListener?
-  private let respond: (HTTPRequest?) -> Data
+  private let respond: (HTTPRequest?, @escaping (Data) -> Void) -> Void
   private(set) var failed = false
 
-  init(respond: @escaping (HTTPRequest?) -> Data) { self.respond = respond }
+  init(respond: @escaping (HTTPRequest?, @escaping (Data) -> Void) -> Void) { self.respond = respond }
 
   var running: Bool { listener != nil }
 
@@ -58,7 +104,7 @@ final class HTTPServer {
     let finish = { [respond] (request: HTTPRequest?) in
       guard !done else { return }
       done = true
-      c.send(content: respond(request), completion: .contentProcessed { _ in c.cancel() })
+      respond(request) { c.send(content: $0, completion: .contentProcessed { _ in c.cancel() }) }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if !done { done = true; c.cancel() } }
     func read() {
@@ -79,14 +125,18 @@ final class Approvals {
   let folder: String
   let log: String
   var onNew: (ApprovalRequest) -> Void = { _ in }
+  var onSignIn: (SignIn) -> Void = { _ in }
   var onDecision: () -> Void = {}
   private(set) var login: String?
   private(set) var host: String?
   private(set) var last: String?
   private var tokens: [String: String] = [:]
+  private(set) var reauth: String?
+  private var signIn: SignIn?
+  private var usedPid: Int32?
   private var checked = Date.distantPast
   private var watcher: DispatchSourceFileSystemObject?
-  private lazy var server = HTTPServer { [unowned self] in self.respond($0) }
+  private lazy var server = HTTPServer { [unowned self] in self.respond($0, $1) }
 
   init(stateDir: String) {
     folder = stateDir + "/requests"
@@ -119,12 +169,23 @@ final class Approvals {
     watcher?.cancel()
     watcher = nil
     tokens = [:]
+    signIn = nil
   }
 
   func tick() {
     if !server.running { server.start() }
     if Date().timeIntervalSince(checked) >= 60 { refresh() }
     scan()
+    scanSignIn()
+  }
+
+  private func scanSignIn() {
+    reauth = reauthScript()
+    guard reauth != nil, let found = pendingSignIn(), found.expires > Date() else { signIn = nil; return }
+    guard signIn?.pid != found.pid, usedPid != found.pid, let id = randomHex(), let token = randomHex() else { return }
+    let s = SignIn(pid: found.pid, id: id, token: token, account: found.account, link: found.link, expires: found.expires)
+    signIn = s
+    onSignIn(s)
   }
 
   func refresh() {
@@ -167,9 +228,7 @@ final class Approvals {
 
   private func token(_ id: String) -> String? {
     if let token = tokens[id] { return token }
-    var bytes = [UInt8](repeating: 0, count: 16)
-    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
-    let token = bytes.map { String(format: "%02x", $0) }.joined()
+    guard let token = randomHex() else { return nil }
     tokens[id] = token
     return token
   }
@@ -194,8 +253,8 @@ final class Approvals {
     return identityOK(header, login)
   }
 
-  private func record(_ r: ApprovalRequest, allowed: Bool, login: String) {
-    let line = Data(approvalLogLine(Date(), r, allowed, login).utf8)
+  private func record(_ text: String, summary: (String) -> String) {
+    let line = Data(text.utf8)
     if !FileManager.default.fileExists(atPath: log) {
       FileManager.default.createFile(atPath: log, contents: nil, attributes: [.posixPermissions: 0o600])
     }
@@ -206,34 +265,64 @@ final class Approvals {
     }
     let f = DateFormatter()
     f.timeStyle = .short
-    last = lastDecisionText(r, allowed, f.string(from: Date()))
+    last = summary(f.string(from: Date()))
     onDecision()
   }
 
-  private func respond(_ request: HTTPRequest?) -> Data {
-    guard let request = request else { return httpResponse(400, messagePage("Bad request.")) }
+  private func respond(_ request: HTTPRequest?, _ reply: @escaping (Data) -> Void) {
+    guard let request = request else { return reply(badRequest) }
     let header = request.headers["tailscale-user-login"]
-    guard identity(header), let login = header else { return httpResponse(403, messagePage("Not allowed.")) }
-    let gone = httpResponse(404, messagePage("This request has expired or was already answered."))
-    guard let r = route(request.path), ["GET", "POST"].contains(request.method), !answered(r.id),
-          let found = load(r.id), found.expires > Date(), let token = token(r.id) else { return gone }
+    guard identity(header), let login = header else { return reply(httpResponse(403, messagePage("Not allowed."))) }
+    guard let r = route(request.path), ["GET", "POST"].contains(request.method) else { return reply(gone) }
+    if r.family == "s" { return respondSignIn(request, r.id, login, reply) }
+    reply(respondApproval(request, r.id, login))
+  }
+
+  private let gone = httpResponse(404, messagePage("This request has expired or was already answered."))
+  private let badRequest = httpResponse(400, messagePage("Bad request."))
+  private let outOfDate = httpResponse(403, messagePage("This page is out of date. Open the link from the alert again."))
+
+  private func form(_ request: HTTPRequest) -> [String: String]? {
+    (request.headers["content-type"] ?? "").lowercased().hasPrefix("application/x-www-form-urlencoded") ? formValues(request.body) : nil
+  }
+
+  private func respondSignIn(_ request: HTTPRequest, _ id: String, _ login: String, _ reply: @escaping (Data) -> Void) {
+    guard let s = signIn, s.id == id, s.live, let script = reauth else { return reply(gone) }
+    let page = { (error: String?) in signInPage(s.id, s.account, s.link, s.token, s.expires.timeIntervalSinceNow, error) }
+    if request.method == "GET" { return reply(httpResponse(200, page(nil))) }
+    guard let values = form(request) else { return reply(badRequest) }
+    guard sameToken(values["token"] ?? "", s.token) else { return reply(outOfDate) }
+    guard let code = values["code"], isSignInCode(code) else {
+      return reply(httpResponse(400, page("That doesn't look like a Google sign-in code.")))
+    }
+    signIn = nil
+    usedPid = s.pid
+    let input = Data((code + "\n").utf8)
+    let environment = ["HOME": homeDir, "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                       "LANG": ProcessInfo.processInfo.environment["LANG"] ?? "en_US.UTF-8"]
+    DispatchQueue.global().async { [weak self] in
+      let result = runTool([script, "finish", "--from-app"], input: input, environment: environment, timeout: 90)
+      let ok = result.status == 0 && String(decoding: result.out, as: UTF8.self).contains("Signed in: ")
+      DispatchQueue.main.async {
+        self?.record(signInLogLine(Date(), s.account, ok, login)) { signInLastText(s.account, ok, $0) }
+        reply(httpResponse(200, signInResultPage(s.account, ok, result.err)))
+      }
+    }
+  }
+
+  private func respondApproval(_ request: HTTPRequest, _ id: String, _ login: String) -> Data {
+    guard !answered(id),
+          let found = load(id), found.expires > Date(), let token = token(id) else { return gone }
     if request.method == "GET" {
       return httpResponse(200, approvalPage(found.request, token, found.expires.timeIntervalSinceNow))
     }
-    guard (request.headers["content-type"] ?? "").lowercased().hasPrefix("application/x-www-form-urlencoded") else {
-      return httpResponse(400, messagePage("Bad request."))
-    }
-    let form = formValues(request.body)
-    guard sameToken(form["token"] ?? "", token) else {
-      return httpResponse(403, messagePage("This page is out of date. Open the link from the alert again."))
-    }
-    guard let decision = form["decision"], ["allow", "deny"].contains(decision) else {
-      return httpResponse(400, messagePage("Bad request."))
-    }
+    guard let values = form(request) else { return badRequest }
+    guard sameToken(values["token"] ?? "", token) else { return outOfDate }
+    guard let decision = values["decision"], ["allow", "deny"].contains(decision) else { return badRequest }
     let allow = decision == "allow"
     if allow && found.request.blocked { return httpResponse(403, messagePage("Approve this at your Mac.")) }
-    write(r.id, allow: allow)
-    record(found.request, allowed: allow, login: login)
+    write(id, allow: allow)
+    record(approvalLogLine(Date(), found.request, allow, login)) { lastDecisionText(found.request, allow, $0) }
     return httpResponse(200, donePage)
   }
 }

@@ -320,8 +320,9 @@ precondition(formValues(Data("decision=allow&decision=deny&token=t".utf8)) == ["
 precondition(formValues(Data("a&b=&=c&bad=%zz".utf8)) == ["a": "", "b": "", "": "c"])
 precondition(formValues(Data()).isEmpty)
 
+precondition(route("/s/\(rid)")! == ("s", rid))
 precondition(route("/r/\(rid)")! == ("r", rid) && route("/r/codex-\(rid)")!.id == "codex-\(rid)")
-for path in ["/", "/r/", "/r/\(rid)/", "/r/\(rid)?x=1", "/r/\(rid.uppercased())", "/r/\(rid)0", "/x/\(rid)", "/s/\(rid)", "//r/\(rid)",
+for path in ["/", "/r/", "/r/\(rid)/", "/r/\(rid)?x=1", "/r/\(rid.uppercased())", "/r/\(rid)0", "/x/\(rid)", "/s/\(rid)/", "//r/\(rid)",
              "/r/claude-\(rid)", "/r/../\(rid)", "r/\(rid)"] {
   precondition(route(path) == nil, path)
 }
@@ -358,5 +359,53 @@ precondition(approvalStatusText(true, true, nil) == ("Ready \u{00B7} prompts rea
 precondition(approvalStatusText(false, true, "Last: x") == ("Tailscale isn't running", true))
 precondition(approvalStatusText(true, false, nil).warning)
 precondition(approvalStatusText(true, true, "Last: x") == ("Last: x", false))
+
+let gLink = "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=x&state=y"
+precondition(reauthLink("Go to the following link in your browser:\n\n    \(gLink)\n\nOnce finished, enter the code:") == gLink)
+precondition(reauthLink("\(gLink)\r\nhttps://accounts.google.com/second") == gLink)
+precondition(reauthLink("see https://accounts.google.com/x\nhttps://accounts.google.com/y") == "https://accounts.google.com/y")
+for bad in ["", "http://accounts.google.com/x", "https://accounts.google.com", "https://accounts.google.com.evil.com/x",
+            "https://evil.com/accounts.google.com/x", "javascript:alert(1)//https://accounts.google.com/x",
+            "javascript://accounts.google.com/%0aalert(1)", "HTTPS://accounts.google.com/x", "https://accounts.google.com/x y",
+            "https://accounts.google.com/x\"><script>", "https://accountsXgoogle.com/x", "https://login.google.com/x"] {
+  let found = reauthLink(bad)
+  precondition(found == nil || found!.hasPrefix("https://accounts.google.com/") && !found!.contains(" "), bad)
+}
+precondition(reauthLink("https://accounts.google.com/x y") == nil && reauthLink("https://accounts.google.com.evil.com/x") == nil)
+precondition(reauthLink("https://accounts.google.com/x\"><script>")! == "https://accounts.google.com/x\"><script>")
+
+for good in ["4/0AeaYSHabc_def-ghi.jkl", "abcdefghij", String(repeating: "a", count: 255)] { precondition(isSignInCode(good), good) }
+for bad in ["", "abc", "123456789", String(repeating: "a", count: 256), "4/0Aea YSHabc", "4/0AeaYSHabc\n", "abcdefghij;rm", "abcdefghij&x=1",
+            "ab<script>cdefgh", "abcdéfghijk"] { precondition(!isSignInCode(bad), bad) }
+
+let signIn = signInPage(rid, "me@<x>.com", "https://accounts.google.com/o?a=1&b=\"2\"", "tok", 500, nil)
+precondition(signIn.contains("<h1>me@&lt;x&gt;.com</h1>") && signIn.contains("About 8 min left"))
+precondition(signIn.contains("<a class=\"go\" href=\"https://accounts.google.com/o?a=1&amp;b=&quot;2&quot;\" rel=\"noreferrer noopener\" target=\"_blank\">Open Google sign-in</a>"))
+precondition(signIn.contains("<form class=\"code\" method=\"post\" action=\"/s/\(rid)\">") && signIn.contains("name=\"token\" value=\"tok\""))
+precondition(signIn.contains("<label for=\"code\">Code from Google</label>") && signIn.contains("Only use a link that you opened from this page."))
+for attribute in ["name=\"code\"", "autocomplete=\"off\"", "autocapitalize=\"off\"", "autocorrect=\"off\"", "spellcheck=\"false\"",
+                  "inputmode=\"text\"", "required", ">Send code</button>"] { precondition(signIn.contains(attribute), attribute) }
+precondition(!signIn.contains("role=\"alert\"") && !signIn.contains("<script") && !signIn.contains("src="))
+let signInError = signInPage(rid, "a@b.c", gLink, "t", 30, "That doesn't look like a Google sign-in code.")
+precondition(signInError.contains("<p class=\"warn\" role=\"alert\">That doesn&#39;t look like a Google sign-in code.</p>"))
+precondition(signInError.contains("Less than a minute left"))
+
+precondition(signInResultPage("a@b.c", true, "ignored").contains("<h1>Signed in as a@b.c. You can close this.</h1>"))
+let failedPage = signInResultPage("a@b.c", false, "reauth: <b>bad</b>\n" + String(repeating: "x", count: 600))
+precondition(failedPage.contains("<h1>Sign-in didn't finish</h1>") && failedPage.contains("<pre>reauth: &lt;b&gt;bad&lt;/b&gt;\n"))
+precondition(!failedPage.contains("<b>") && !failedPage.contains(String(repeating: "x", count: 485)) && failedPage.contains(String(repeating: "x", count: 480)))
+precondition(failedPage.contains("Start again with reauth start on the Mac."))
+precondition(signInResultPage("a@b.c", false, " \n").contains("No details from reauth."))
+
+precondition(signInAlert("me@example.com", rid, "mac.tail1.ts.net") == Alert(
+  title: "gcloud sign-in needed", body: "me@example.com. Tap to sign in.", priority: 5, tags: "key",
+  click: "https://mac.tail1.ts.net:8443/s/\(rid)"))
+precondition(signInAlert("me@example.com", rid, nil).click == nil)
+precondition(signInLogLine(Date(timeIntervalSince1970: 0), "me@example.com", true, "me@example.com")
+  == "1970-01-01T00:00:00Z\tgcloud sign-in\tme@example.com\tsigned in\tme@example.com\n")
+precondition(signInLogLine(Date(timeIntervalSince1970: 0), "a\tb", false, "m").split(separator: "\t").count == 5)
+precondition(signInLogLine(Date(timeIntervalSince1970: 0), "a", false, "m").contains("\tfailed\t"))
+precondition(signInLastText("antoni@example.com", true, "5:02 PM") == "Last: signed in antoni@example.com \u{00B7} 5:02 PM")
+precondition(signInLastText("a@b.c", false, "5:02 PM") == "Last: sign-in failed for a@b.c \u{00B7} 5:02 PM")
 
 print("All tests passed")

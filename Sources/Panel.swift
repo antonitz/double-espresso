@@ -23,6 +23,7 @@ final class PanelModel: ObservableObject {
   @Published var approvalsOn = false
   @Published var approvalsClaude = false
   @Published var approvalStatus = approvalStatusText(true, true, nil)
+  @Published var reauth = false
   var setMode: (Mode) -> Void = { _ in }
   var setTimer: (Int) -> Void = { _ in }
   var connect: (String) -> Void = { _ in }
@@ -348,6 +349,9 @@ struct PanelView: View {
           symbol: model.approvalStatus.warning ? "exclamationmark.triangle" : "checkmark.shield",
           text: model.approvalStatus.text,
           tint: model.approvalStatus.warning ? .orange : .secondary)
+        if model.reauth {
+          InfoRow(symbol: "key", text: "gcloud sign-ins via reauth too", tint: .secondary)
+        }
       }
     }
   }

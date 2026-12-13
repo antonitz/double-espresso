@@ -96,6 +96,14 @@ This list is a safety net, not a sandbox: a command written to hide what it does
 
 **Turning it off** runs `tailscale serve --https=8443 off`, denies any request still waiting, and stops the page. Quitting Double Espresso stops the page but leaves the `tailscale serve` setting, which then points at a closed port. `./uninstall.sh` removes it.
 
+### gcloud sign-ins (reauth)
+
+This part only works with `reauth`, a personal helper script that renews a gcloud login from anywhere. If phone approvals are on and `reauth` is in `~/.local/bin` or `~/.claude/scripts`, the panel says "gcloud sign-ins via reauth too".
+
+When `reauth start` is waiting for a sign-in, Double Espresso sends one alert, "gcloud sign-in needed", that names only the account. Tapping it opens a private page on the same Tailscale address, with the same identity check. The page shows the account, the time left (10 minutes from `reauth start`), an **Open Google sign-in** button and a field for the code Google gives you. The link comes only from gcloud's own output and must start with `https://accounts.google.com/`. **Send code** hands the code to the waiting gcloud through `reauth finish --from-app`, and the page shows whether you're signed in. Each page works once.
+
+The code goes from your phone over Tailscale straight to the waiting gcloud. It's never stored, logged or sent anywhere else. `approvals.log` records only the time, the account, signed in or failed, and the Tailscale login.
+
 ## Safety
 
 - **Battery cutoff:** when on battery below 15%, it switches itself off automatically.

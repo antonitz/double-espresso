@@ -403,15 +403,19 @@ let htmlEscape = { (text: String) -> String in
 }
 
 let pageStyle = """
-:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--text:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--accent:#0a66d8;--warn:#b25000}
-@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--text:#f5f5f7;--muted:#a1a1a6;--line:#48484a;--accent:#3d9bff;--warn:#ff9f0a}}
+:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--text:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--accent:#0a66d8;--on-accent:#fff;--warn:#b25000}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--text:#f5f5f7;--muted:#a1a1a6;--line:#48484a;--accent:#3d9bff;--on-accent:#000;--warn:#ff9f0a}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif}
 main{max-width:560px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:4px 0 12px}
 .meta,.time{color:var(--muted);font-size:14px;margin:0}.time{margin-top:8px}.tool{font-weight:600;margin:16px 0 6px}
 pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0;white-space:pre-wrap;word-break:break-all;font:14px/1.4 ui-monospace,Menlo,monospace;max-height:50vh;overflow:auto}
 .warn{color:var(--warn);font-weight:600}form{display:flex;gap:12px;margin-top:20px}
 button{flex:1;min-height:48px;border-radius:10px;font:600 17px -apple-system,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);color:var(--text)}
-button[value=allow]{background:var(--accent);border-color:var(--accent);color:#fff}button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button[value=allow],.go,.send{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.go{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:20px;border-radius:10px;font-weight:600;font-size:17px;text-decoration:none}
+.note{color:var(--muted);font-size:14px;margin:8px 0 0}form.code{display:block}label{display:block;font-weight:600;margin-bottom:6px}
+input{width:100%;min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);font:16px ui-monospace,Menlo,monospace}
+.send{width:100%;margin-top:12px}
 """
 
 let page = { (title: String, body: String) -> String in
@@ -508,7 +512,7 @@ let formValues = { (body: Data) -> [String: String] in
   return values
 }
 
-let routeFamilies: Set<String> = ["r"]
+let routeFamilies: Set<String> = ["r", "s"]
 
 let route = { (path: String) -> (family: String, id: String)? in
   let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -564,4 +568,50 @@ let approvalStatusText = { (tailscaleOK: Bool, serverOK: Bool, last: String?) ->
   if !tailscaleOK { return ("Tailscale isn't running", true) }
   if !serverOK { return ("Couldn't open port \(approvalPort)", true) }
   return (last ?? "Ready \u{00B7} prompts reach your phone when you're away", false)
+}
+
+let reauthTTL: TimeInterval = 600
+
+let reauthLink = { (out: String) -> String? in
+  out.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+    .first { $0.range(of: #"^https://accounts\.google\.com/\S+$"#, options: .regularExpression) != nil }
+}
+
+let isSignInCode = { (code: String) -> Bool in
+  code.range(of: "^[A-Za-z0-9/_.-]{10,255}$", options: .regularExpression) != nil
+}
+
+let signInPage = { (id: String, account: String, link: String, token: String, secondsLeft: TimeInterval, error: String?) -> String in
+  page("gcloud sign-in", """
+    <p class="meta">gcloud sign-in</p><h1>\(htmlEscape(account))</h1><p class="time">\(timeLeftText(secondsLeft))</p>\
+    <a class="go" href="\(htmlEscape(link))" rel="noreferrer noopener" target="_blank">Open Google sign-in</a>\
+    <p class="note">Only use a link that you opened from this page.</p>\
+    \(error.map { "<p class=\"warn\" role=\"alert\">\(htmlEscape($0))</p>" } ?? "")\
+    <form class="code" method="post" action="/s/\(htmlEscape(id))"><label for="code">Code from Google</label>\
+    <input id="code" name="code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" required>\
+    <input type="hidden" name="token" value="\(htmlEscape(token))"><button class="send" type="submit">Send code</button></form>
+    """)
+}
+
+let signInResultPage = { (account: String, signedIn: Bool, error: String) -> String in
+  if signedIn { return messagePage("Signed in as \(account). You can close this.") }
+  let detail = error.trimmingCharacters(in: .whitespacesAndNewlines)
+  return page("Sign-in didn't finish", """
+    <h1>Sign-in didn't finish</h1><pre>\(htmlEscape(String((detail.isEmpty ? "No details from reauth." : detail).prefix(500))))</pre>\
+    <p class="time">Start again with reauth start on the Mac.</p>
+    """)
+}
+
+let signInAlert = { (account: String, id: String, host: String?) -> Alert in
+  Alert(title: "gcloud sign-in needed", body: "\(account). Tap to sign in.", priority: 5, tags: "key",
+        click: host.map { "https://\($0):\(servePort)/s/\(id)" })
+}
+
+let signInLogLine = { (date: Date, account: String, signedIn: Bool, login: String) -> String in
+  [ISO8601DateFormatter().string(from: date), "gcloud sign-in", account, signedIn ? "signed in" : "failed", login]
+    .map { $0.components(separatedBy: .controlCharacters).joined(separator: " ") }.joined(separator: "\t") + "\n"
+}
+
+let signInLastText = { (account: String, signedIn: Bool, clock: String) -> String in
+  "Last: \(signedIn ? "signed in" : "sign-in failed for") \(account.prefix(40)) \u{00B7} \(clock)"
 }
