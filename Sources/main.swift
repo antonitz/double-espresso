@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import IOKit.ps
 import SwiftUI
 
@@ -91,6 +92,27 @@ let battery = { () -> (present: Bool, onBattery: Bool, charging: Bool, percent: 
           d[kIOPSIsChargingKey] as? Bool ?? false, d[kIOPSCurrentCapacityKey] as? Int ?? 100)
 }
 
+let setFlag = { (path: String, contents: String?) -> Void in
+  guard let contents = contents else { try? FileManager.default.removeItem(atPath: path); return }
+  if (try? String(contentsOfFile: path, encoding: .utf8)) != contents {
+    FileManager.default.createFile(atPath: path, contents: Data(contents.utf8), attributes: [.posixPermissions: 0o600])
+  }
+}
+
+let idleSeconds = { () -> TimeInterval in
+  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+}
+
+let qrImage = { (text: String) -> NSImage? in
+  guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+  filter.setValue(Data(text.utf8), forKey: "inputMessage")
+  guard let code = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 6, y: 6)) else { return nil }
+  let rep = NSCIImageRep(ciImage: code.composited(over: CIImage(color: .white).cropped(to: code.extent.insetBy(dx: -24, dy: -24))))
+  let image = NSImage(size: rep.size)
+  image.addRepresentation(rep)
+  return image
+}
+
 let testAlert = Alert(title: "Double Espresso", body: "Phone alerts are on.", priority: 3, tags: "coffee")
 
 final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -126,6 +148,16 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     didSet { if alertsOn != oldValue { defaults.set(alertsOn, forKey: "alertsOn") } }
   }
 
+  lazy var approvalsOn: Bool = defaults.bool(forKey: "approvalsOn") {
+    didSet { if approvalsOn != oldValue { defaults.set(approvalsOn, forKey: "approvalsOn") } }
+  }
+
+  lazy var approvalsClaude: Bool = defaults.bool(forKey: "approvalsClaude") {
+    didSet { if approvalsClaude != oldValue { defaults.set(approvalsClaude, forKey: "approvalsClaude") } }
+  }
+
+  let approvals = Approvals(stateDir: stateDir)
+
   var lastAlertState: AlertState?
 
   lazy var alwaysFor: Int = defaults.integer(forKey: "alwaysFor") {
@@ -140,25 +172,38 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.setMode = { [weak self] in self?.setMode($0) }
     model.setTimer = { [weak self] in self?.setTimer($0) }
     model.connect = { [weak self] name in
-      guard let self, let target = hookTargets.first(where: { $0.name == name }) else { return }
+      guard let self, let target = targets().first(where: { $0.name == name }) else { return }
       _ = hooksReady(target)
       tick()
     }
     model.setAlerts = { [weak self] in self?.setAlerts($0) }
     model.copyTopic = { [weak self] in self?.copyTopic() }
     model.sendTest = { [weak self] in self?.send(testAlert) }
+    model.setApprovals = { [weak self] in self?.setApprovals($0) }
+    model.setApprovalsClaude = { [weak self] in self?.setApprovalsClaude($0) }
+    approvals.onNew = { [weak self] in
+      guard let self else { return }
+      send(approvalAlert($0, approvals.host))
+    }
+    approvals.onDecision = { [weak self] in self?.showApprovals() }
     model.quit = { NSApp.terminate(nil) }
     popover.behavior = .transient
     popover.delegate = self
     popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
     let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(timer, forMode: .common)
-    if mode == .agents { _ = installHook() }
+    if mode == .agents || approvalsOn { _ = installHook() }
+    if approvalsOn { approvals.start() }
     tick()
   }
 
   func applicationWillTerminate(_: Notification) {
     if readEnabled() { setEnabled(false) }
+    approvals.stop()
+  }
+
+  func targets() -> [HookTarget] {
+    [approvalsOn && approvalsClaude ? claudeApproveHooks : claudeHooks, codexHooks]
   }
 
   func sessions() -> [Session] {
@@ -199,6 +244,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     request.setValue(alert.title, forHTTPHeaderField: "Title")
     request.setValue(String(alert.priority), forHTTPHeaderField: "Priority")
     request.setValue(alert.tags, forHTTPHeaderField: "Tags")
+    if let click = alert.click { request.setValue(click, forHTTPHeaderField: "Click") }
     request.httpBody = Data(alert.body.utf8)
     URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
       let sent = error == nil && (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true
@@ -239,6 +285,9 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   func tick() {
     try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: stateDir + "/heartbeat", contents: nil)
+    setFlag(stateDir + "/away", isAway(idleSeconds()) ? "" : nil)
+    setFlag(stateDir + "/approvals-on", approvalsOn ? (approvalsClaude ? "codex claude\n" : "codex\n") : nil)
+    if approvalsOn { approvals.tick() }
     let b = battery()
     let thermal = ProcessInfo.processInfo.thermalState
     let hot = [.serious, .critical].contains(thermal)
@@ -269,7 +318,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.lastOn = lastOn
     model.decision = d
     model.sessions = working
-    model.hooks = hookTargets.filter(isInstalled).compactMap { target in
+    model.hooks = targets().filter(isInstalled).compactMap { target in
       let state = hookStateOf(target)
       return state == .complete ? nil : HookRow(name: target.name, partial: state == .partial)
     }
@@ -280,6 +329,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.thermal = thermal
     model.alwaysFor = alwaysFor
     model.alertsOn = alertsOn
+    showApprovals()
     DispatchQueue.main.async { [self] in fitPopover() }
     refresh()
   }
@@ -298,10 +348,67 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
   }
 
-  func alert(_ title: String, _ text: String, buttons: [String] = ["OK"]) -> Bool {
+  func showApprovals() {
+    model.approvalsOn = approvalsOn
+    model.approvalsClaude = approvalsClaude
+    model.approvalStatus = approvalStatusText(approvals.tailscaleOK, approvals.serverOK, approvals.last)
+  }
+
+  func setApprovals(_ on: Bool) {
+    defer { tick() }
+    guard on else {
+      if let cli = tailscaleCLI() { _ = runTool([cli, "serve", "--https=\(servePort)", "off"]) }
+      approvals.denyAll()
+      approvals.stop()
+      approvalsOn = false
+      return
+    }
+    guard let cli = tailscaleCLI() else {
+      if alert("Phone approvals need Tailscale",
+               "Tailscale is a free private network for your own devices. Install it on this Mac and on your phone, sign in to the same account on both, then turn this on again.",
+               buttons: ["Get Tailscale", "Cancel"]) {
+        NSWorkspace.shared.open(URL(string: "https://tailscale.com/download")!)
+      }
+      return
+    }
+    guard alert("Approve agent prompts from your phone?",
+                "Double Espresso will serve a private approval page on your Tailscale network (tailscale serve, never public). When you've been away from the Mac for 2 minutes, Codex permission prompts go to your phone through ntfy; the command itself only appears on that private page. Commands with sudo, rm -rf, force pushes and similar can only be approved at the Mac.",
+                buttons: ["Turn on", "Cancel"]) else { return }
+    if !alertsOn { setAlerts(true) }
+    guard alertsOn, let topic = storedTopic() else { return }
+    let served = runTool([cli, "serve", "--bg", "--https=\(servePort)", "http://127.0.0.1:\(approvalPort)"])
+    guard served.status == 0 else {
+      let output = served.err.isEmpty ? String(decoding: served.out, as: UTF8.self) : served.err
+      _ = alert("Couldn't start tailscale serve",
+                "\(output.trimmingCharacters(in: .whitespacesAndNewlines))\n\nThe usual cause is that HTTPS certificates aren't turned on for your tailnet. Turn them on in the Tailscale admin console (DNS page), then try again.")
+      return
+    }
+    guard installHook() else {
+      _ = alert("Couldn't turn on phone approvals", "Double Espresso is missing a file. Reinstall it, then try again.")
+      return
+    }
+    if isInstalled(codexHooks) && hookStateOf(codexHooks) != .complete { _ = hooksReady(codexHooks) }
+    approvalsOn = true
+    approvals.start()
+    if let url = alertURL(defaults.string(forKey: "ntfyServer") ?? "https://ntfy.sh", topic), let image = qrImage(url.absoluteString) {
+      let view = NSImageView(frame: NSRect(origin: .zero, size: image.size))
+      view.image = image
+      view.setAccessibilityLabel("QR code for your ntfy topic")
+      _ = alert("Phone approvals are on", "Scan with your phone's camera, then subscribe in the ntfy app.", accessory: view)
+    }
+  }
+
+  func setApprovalsClaude(_ on: Bool) {
+    defer { tick() }
+    if on && isInstalled(claudeApproveHooks) && hookStateOf(claudeApproveHooks) != .complete && !hooksReady(claudeApproveHooks) { return }
+    approvalsClaude = on
+  }
+
+  func alert(_ title: String, _ text: String, buttons: [String] = ["OK"], accessory: NSView? = nil) -> Bool {
     let a = NSAlert()
     a.messageText = title
     a.informativeText = text
+    a.accessoryView = accessory
     buttons.forEach { a.addButton(withTitle: $0) }
     NSApp.activate(ignoringOtherApps: true)
     return a.runModal() == .alertFirstButtonReturn
@@ -360,7 +467,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
   func setMode(_ new: Mode) {
     if new == .agents && mode != .agents {
-      let installed = hookTargets.filter(isInstalled)
+      let installed = targets().filter(isInstalled)
       let connected = installed.contains { hookStateOf($0) != .none }
       if !connected && !hooksReady(installed.first ?? claudeHooks) { return tick() }
     }

@@ -45,6 +45,7 @@ Click the cup (either button) to open the panel. Click outside it or press Esc t
   - **While an agent is working:** the Mac stays awake only while a Claude Code or Codex session is working, then sleeps as normal. The first time you pick it, a dialog asks before adding 5 small hooks to `~/.claude/settings.json` (a backup is saved as `settings.json.double-espresso-backup`).
 - **Agents** (only in that mode): each working session by project folder, which agent it is, and how long it has been working. "No agents working" when there are none. If Codex is installed (`~/.codex` exists) but not connected, a "Codex · Connect…" row adds 6 small hooks to `~/.codex/hooks.json` after you confirm (backup: `hooks.json.double-espresso-backup`). Codex asks you to trust them the next time it starts. Your other Codex hooks and `config.toml` are left alone. A "· Update…" row appears if some hooks are missing.
 - **Phone alerts:** off by default. See [Phone alerts](#phone-alerts).
+- **Phone approvals:** off by default. See [Phone approvals](#phone-approvals).
 - **Battery and temperature:** the battery level and the cutoff (hidden on Macs without a battery), and whether the Mac is warm or too hot.
 - **Quit Double Espresso** (⌘Q): sleep goes back to normal.
 
@@ -63,6 +64,37 @@ The first time, a dialog shows a random topic (`de-` plus 26 letters and digits)
 Alerts only say which agent and which folder, never code or prompts. They are sent over HTTPS to `https://ntfy.sh`, which keeps them for a while, so folder names end up on a public server. If your folder names are confidential, use your own server. To use your own ntfy server: `defaults write io.github.antonitz.double-espresso ntfyServer https://ntfy.example.com` (https only). If an alert can't be sent, the panel says "Last alert didn't send".
 
 To turn it off, switch it off in the panel. The topic is kept, so turning it on again needs no new setup. `./uninstall.sh` deletes it.
+
+## Phone approvals
+
+Answer Codex's permission prompts (and, if you want, Claude Code's) from your phone while you're away from the Mac.
+
+**How it works.** When an agent asks permission, its hook checks three things: phone approvals are on, Double Espresso is running, and there has been no keyboard or mouse input on the Mac for 2 minutes. If any of them is false, nothing changes and the normal prompt shows. Otherwise the hook saves the request in `~/.double-espresso/requests/` (readable only by you) under a random 128-bit id, and Double Espresso sends an ntfy alert such as "Codex wants approval: Run a command in my-repo. Tap to review." Tapping it opens a private page served by your Mac that shows the agent, the folder and the full command or file path, with **Allow** and **Deny**. Your answer goes back to the agent. If you don't answer within 9 minutes, come back to the Mac, or quit Double Espresso, the normal prompt takes over.
+
+**Setup.** Turn on "Approve from my phone" in the panel.
+
+1. You need [Tailscale](https://tailscale.com/download) on the Mac and on your phone, signed in to the same account. In the Tailscale admin console, on the DNS page, turn on **MagicDNS** and **HTTPS Certificates**; the approval page needs them.
+2. Double Espresso runs `tailscale serve --bg --https=8443 http://127.0.0.1:47816`. This makes the page reachable only on your own Tailscale network, never on the public internet (it doesn't use Funnel).
+3. It turns on phone alerts if they're off, and offers to update the Codex hooks (the `PermissionRequest` hook changes from `ask` to `approve`, with a 10-minute timeout).
+4. It shows a QR code for your ntfy topic. Scan it with your phone's camera, then subscribe in the ntfy app.
+
+"Also Claude Code" adds the same hook to `~/.claude/settings.json`. Leave it off if you use Claude's Remote Control in the Claude app, or you'll get two pings for each Claude prompt (whichever you answer first wins).
+
+**Who can approve.** The page only answers requests that carry Tailscale's `Tailscale-User-Login` header for the same Tailscale account as the Mac. `tailscale serve` adds that header itself, so other people on a shared tailnet, and anyone who reads your ntfy topic, can't open it. Each page has a one-time form token, the server listens on 127.0.0.1 only, and the page loads nothing from other sites.
+
+**Only at the Mac.** These can be denied from the phone but only approved at the Mac:
+
+- commands containing `sudo`;
+- `rm` with both recursive and force flags (`rm -rf`, `rm -fr`, `rm -r -f`, `rm --recursive --force`, ...);
+- `git push --force`, `git push -f` and `git push origin +branch`;
+- `curl` or `wget` piped into a shell, or run through `sh -c "$(curl ...)"`;
+- anything touching `~/.ssh`, `~/.claude/settings.json`, `~/.codex/` or `~/.double-espresso`.
+
+This list is a safety net, not a sandbox: a command written to hide what it does can get past it. Read what you approve.
+
+**Privacy.** The ntfy alert only carries the agent, the folder name and a link with the request id. The command never goes through ntfy.sh. Every answer is logged to `~/.double-espresso/approvals.log` (readable only by you): time, agent, folder, tool, allow or deny, and the Tailscale login that answered. The panel shows the last one.
+
+**Turning it off** runs `tailscale serve --https=8443 off`, denies any request still waiting, and stops the page. Quitting Double Espresso stops the page but leaves the `tailscale serve` setting, which then points at a closed port. `./uninstall.sh` removes it.
 
 ## Safety
 
@@ -87,7 +119,7 @@ Setup also installs a watchdog that runs as root:
 - Every 30 seconds it checks whether sleep is disabled. If it is, and `~/.double-espresso/heartbeat` hasn't been touched for 90 seconds, it runs `pmset -a disablesleep 0`.
 - It only reads the file's modification time. It never reads the file's contents or runs anything from your home folder.
 
-Claude Code hooks (`~/.claude/settings.json`) and Codex hooks (`~/.codex/hooks.json`) are added only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/` and `~/.double-espresso/asks/`; each marker holds the session's project folder path, readable only by you. `./uninstall.sh` removes them from both files (other hooks are left alone).
+Claude Code hooks (`~/.claude/settings.json`) and Codex hooks (`~/.codex/hooks.json`) are added only after you confirm a dialog, and a backup is saved first as `settings.json.double-espresso-backup`. The hooks only create and remove marker files in `~/.double-espresso/active/` and `~/.double-espresso/asks/`; each marker holds the session's project folder path, readable only by you. With phone approvals on, the `approve` hook also saves the pending request in `~/.double-espresso/requests/` while it waits, and deletes it when it's done. `./uninstall.sh` removes them from both files (other hooks are left alone).
 
 ## Uninstall
 
@@ -96,7 +128,7 @@ Claude Code hooks (`~/.claude/settings.json`) and Codex hooks (`~/.codex/hooks.j
 double-espresso-uninstall     # Homebrew (older formula versions: run ./uninstall.sh from a clone)
 ```
 
-This restores normal sleep and removes the app, the login item, the Claude Code and Codex hooks, the watchdog, `~/.double-espresso` and the sudoers rule. The backups (`~/.claude/settings.json.double-espresso-backup`, `~/.codex/hooks.json.double-espresso-backup`) are left in place; delete it if you don't need it.
+This restores normal sleep and removes the app, the login item, the Claude Code and Codex hooks, the `tailscale serve` setting for phone approvals, the watchdog, `~/.double-espresso` and the sudoers rule. The backups (`~/.claude/settings.json.double-espresso-backup`, `~/.codex/hooks.json.double-espresso-backup`) are left in place; delete it if you don't need it.
 
 ## Develop
 
@@ -108,7 +140,8 @@ This restores normal sleep and removes the app, the login item, the Claude Code 
 - `Sources/Icon.swift`: the espresso cup icon and its steam
 - `Sources/Panel.swift`: the SwiftUI panel that opens from the cup
 - `Sources/main.swift`: the menu bar app
-- `Sources/hook.sh`: the Claude Code and Codex hook; touches or removes a session marker
+- `Sources/Server.swift`: the phone approval page (a small HTTP server on 127.0.0.1) and its request files
+- `Sources/hook.sh`: the Claude Code and Codex hook; touches or removes a session marker, or waits for a phone approval
 - `Sources/watchdog.sh`: the root watchdog script
 - `Tests/main.swift`, `Tests/scripts.sh`: tests
 - `Tests/snapshot.swift`: renders the panel in each state, light and dark, to PNGs (no menu bar needed):

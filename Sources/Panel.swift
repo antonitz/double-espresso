@@ -20,12 +20,17 @@ final class PanelModel: ObservableObject {
   @Published var alwaysFor = 0
   @Published var alertsOn = false
   @Published var alertError: String?
+  @Published var approvalsOn = false
+  @Published var approvalsClaude = false
+  @Published var approvalStatus = approvalStatusText(true, true, nil)
   var setMode: (Mode) -> Void = { _ in }
   var setTimer: (Int) -> Void = { _ in }
   var connect: (String) -> Void = { _ in }
   var setAlerts: (Bool) -> Void = { _ in }
   var copyTopic: () -> Void = {}
   var sendTest: () -> Void = {}
+  var setApprovals: (Bool) -> Void = { _ in }
+  var setApprovalsClaude: (Bool) -> Void = { _ in }
   var quit: () -> Void = {}
 
   var batteryLine: String { batteryText(onBattery, charging, percent) }
@@ -95,6 +100,7 @@ private struct InfoRow: View {
         .frame(width: 20)
       Text(text)
         .font(.system(size: 12))
+        .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
     }
     .padding(.horizontal, 8)
@@ -123,6 +129,8 @@ struct PanelView: View {
       }
       Divider().padding(.horizontal, 8)
       phoneAlerts.padding(.vertical, 8)
+      Divider().padding(.horizontal, 8)
+      phoneApprovals.padding(.vertical, 8)
       Divider().padding(.horizontal, 8)
       conditions.padding(.vertical, 10)
       Divider().padding(.horizontal, 8)
@@ -299,6 +307,47 @@ struct PanelView: View {
       }
       if model.alertsOn, let error = model.alertError {
         InfoRow(symbol: "exclamationmark.triangle", text: error, tint: .orange)
+      }
+    }
+  }
+
+  private var phoneApprovals: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Caption(text: "Phone approvals").padding(.bottom, 2)
+      HStack {
+        Text("Approve from my phone")
+          .font(.system(size: 13))
+        Spacer(minLength: 8)
+        Toggle("", isOn: Binding(get: { model.approvalsOn }, set: { model.setApprovals($0) }))
+          .toggleStyle(SwitchToggleStyle())
+          .labelsHidden()
+          .accessibilityLabel("Approve from my phone")
+      }
+      .padding(.horizontal, 8)
+      .frame(minHeight: 28)
+      if model.approvalsOn {
+        HStack {
+          VStack(alignment: .leading, spacing: 1) {
+            Text("Also Claude Code")
+              .font(.system(size: 12))
+            Text("Only if you don't use the Claude app")
+              .font(.system(size: 11))
+              .foregroundColor(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 8)
+          Toggle("", isOn: Binding(get: { model.approvalsClaude }, set: { model.setApprovalsClaude($0) }))
+            .toggleStyle(SwitchToggleStyle())
+            .labelsHidden()
+            .accessibilityLabel("Also Claude Code. Only if you don't use the Claude app")
+        }
+        .padding(.leading, 36)
+        .padding(.trailing, 8)
+        .padding(.vertical, 4)
+        InfoRow(
+          symbol: model.approvalStatus.warning ? "exclamationmark.triangle" : "checkmark.shield",
+          text: model.approvalStatus.text,
+          tint: model.approvalStatus.warning ? .orange : .secondary)
       }
     }
   }

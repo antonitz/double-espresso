@@ -13,6 +13,10 @@ for BIN in "$HOME/Applications/Double Espresso.app/Contents/MacOS/DoubleEspresso
   if [ -x "$BIN" ] && "$BIN" --remove-hooks; then HOOKS_REMOVED=1; break; fi
 done
 
+for TS in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+  if [ -x "$TS" ]; then "$TS" serve --https=8443 off >/dev/null 2>&1 || true; break; fi
+done
+
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
 sudo rm -f "/Library/LaunchDaemons/$LABEL.plist" /Library/PrivilegedHelperTools/double-espresso-watchdog
 pkill -x DoubleEspresso

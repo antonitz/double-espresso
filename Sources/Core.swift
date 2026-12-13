@@ -180,8 +180,12 @@ let codexHooks = HookTarget(
   entries: [
     ("UserPromptSubmit", nil, "start", 5), ("PreToolUse", nil, "start", 5),
     ("Stop", nil, "stop", 5), ("Interrupt", nil, "stop", 3), ("SessionEnd", nil, "stop", 3),
-    ("PermissionRequest", nil, "ask", 5),
+    ("PermissionRequest", nil, "approve", 600),
   ])
+
+let claudeApproveHooks = HookTarget(
+  name: claudeHooks.name, path: claudeHooks.path, arg: claudeHooks.arg, note: claudeHooks.note,
+  entries: claudeHooks.entries + [("PermissionRequest", nil, "approve", 600)])
 
 enum HookState { case none, partial, complete }
 
@@ -247,6 +251,7 @@ struct Alert: Equatable {
   let body: String
   let priority: Int
   let tags: String
+  var click: String? = nil
 }
 
 struct AlertState: Equatable {
@@ -304,4 +309,259 @@ let alertURL = { (server: String, topic: String) -> URL? in
   guard let url = URL(string: base + "/" + topic), url.scheme?.lowercased() == "https",
         !(url.host ?? "").isEmpty else { return nil }
   return url
+}
+
+let awayAfter: TimeInterval = 120
+let isAway = { (idle: TimeInterval) -> Bool in idle >= awayAfter }
+
+let approvalWait: TimeInterval = 540
+let approvalPort: UInt16 = 47816
+let servePort = 8443
+let maxRequestSize = 16384
+
+enum ApprovalKind { case command, file, other }
+
+struct ApprovalRequest: Equatable {
+  let id: String
+  let agent: String
+  let folder: String
+  let tool: String
+  let kind: ApprovalKind
+  let detail: String
+  let blocked: Bool
+}
+
+let matches = { (pattern: String, text: String) -> Bool in
+  text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+}
+
+let blockedPatterns = [
+  #"\bsudo\b"#,
+  #"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*\s(--force|-[a-z]*f|\+\S)"#,
+  #"\b(curl|wget)\b[^;\n]*\|\s*(\S*/)?(sudo\s+)?(ba|z|da|k)?sh\b"#,
+  #"\b(ba|z|da|k)?sh\b[^;\n]*(\$\(|<\(|`)\s*(curl|wget)\b"#,
+  #"(^|[^a-z0-9_.-])\.ssh\b"#,
+  #"\.claude/settings(\.local)?\.json"#,
+  #"(^|[^a-z0-9_.-])\.codex\b"#,
+  #"(^|[^a-z0-9_.-])\.double-espresso\b"#,
+]
+
+let forcedRemove = { (text: String) -> Bool in
+  let lower = text.lowercased()
+  var rest = lower[...]
+  while let found = rest.range(of: #"\brm\b[^;&|\n]*"#, options: .regularExpression) {
+    let flags = lower[found].split(whereSeparator: \.isWhitespace).dropFirst().filter { $0.hasPrefix("-") }
+    let long = flags.filter { $0.hasPrefix("--") }
+    let short = flags.filter { !$0.hasPrefix("--") }.joined()
+    if (long.contains("--recursive") || short.contains("r")) && (long.contains("--force") || short.contains("f")) { return true }
+    rest = lower[found.upperBound...]
+  }
+  return false
+}
+
+let isBlocked = { (text: String) -> Bool in
+  forcedRemove(text) || blockedPatterns.contains { matches($0, text) }
+}
+
+let compactJSON = { (value: Any) -> String in
+  (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]))
+    .map { String(decoding: $0, as: UTF8.self) } ?? ""
+}
+
+let fileTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"]
+
+let approvalRequest = { (id: String, json: Data) -> ApprovalRequest? in
+  guard let root = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+        let tool = root["tool_name"] as? String, !tool.isEmpty else { return nil }
+  let input = root["tool_input"] as? [String: Any] ?? [:]
+  let agent = id.hasPrefix("codex-") ? "Codex" : "Claude Code"
+  let folder = sessionName((root["cwd"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+  let request = { (kind: ApprovalKind, detail: String, checked: String) in
+    ApprovalRequest(id: id, agent: agent, folder: folder, tool: tool, kind: kind, detail: detail, blocked: isBlocked(checked))
+  }
+  if let command = input["command"] as? String ?? (input["command"] as? [String])?.joined(separator: " ") {
+    return request(.command, command, command)
+  }
+  if let path = (input["file_path"] ?? input["notebook_path"] ?? input["path"]) as? String {
+    return request(.file, path, path)
+  }
+  let full = compactJSON(input)
+  return request(fileTools.contains(tool) ? .file : .other, String(full.prefix(2000)), full)
+}
+
+let htmlEscape = { (text: String) -> String in
+  text.reduce(into: "") { out, c in
+    switch c {
+    case "&": out += "&amp;"
+    case "<": out += "&lt;"
+    case ">": out += "&gt;"
+    case "\"": out += "&quot;"
+    case "'": out += "&#39;"
+    default: out.append(c)
+    }
+  }
+}
+
+let pageStyle = """
+:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--text:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--accent:#0a66d8;--warn:#b25000}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--text:#f5f5f7;--muted:#a1a1a6;--line:#48484a;--accent:#3d9bff;--warn:#ff9f0a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:4px 0 12px}
+.meta,.time{color:var(--muted);font-size:14px;margin:0}.time{margin-top:8px}.tool{font-weight:600;margin:16px 0 6px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0;white-space:pre-wrap;word-break:break-all;font:14px/1.4 ui-monospace,Menlo,monospace;max-height:50vh;overflow:auto}
+.warn{color:var(--warn);font-weight:600}form{display:flex;gap:12px;margin-top:20px}
+button{flex:1;min-height:48px;border-radius:10px;font:600 17px -apple-system,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);color:var(--text)}
+button[value=allow]{background:var(--accent);border-color:var(--accent);color:#fff}button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+"""
+
+let page = { (title: String, body: String) -> String in
+  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+    + "<title>\(htmlEscape(title))</title><style>\(pageStyle)</style></head><body><main>\(body)</main></body></html>"
+}
+
+let messagePage = { (text: String) -> String in page(text, "<h1>\(htmlEscape(text))</h1>") }
+let donePage = messagePage("Sent. You can close this.")
+
+let timeLeftText = { (seconds: TimeInterval) -> String in
+  seconds < 60 ? "Less than a minute left" : "About \(Int(seconds / 60)) min left"
+}
+
+let approvalAction = { (kind: ApprovalKind) -> String in
+  switch kind {
+  case .command: return "Run a command"
+  case .file: return "Edit a file"
+  case .other: return "Use a tool"
+  }
+}
+
+let approvalPage = { (r: ApprovalRequest, token: String, secondsLeft: TimeInterval) -> String in
+  let allow = r.blocked
+    ? ""
+    : "<button type=\"submit\" name=\"decision\" value=\"allow\">Allow</button>"
+  let warning = r.blocked ? "<p class=\"warn\">Approve this at your Mac.</p>" : ""
+  return page("\(r.agent) wants approval", """
+    <p class="meta">\(htmlEscape(r.agent)) &middot; \(htmlEscape(r.folder))</p>\
+    <h1>\(htmlEscape(approvalAction(r.kind)))?</h1>\
+    <p class="tool">\(htmlEscape(r.tool))</p><pre>\(htmlEscape(r.detail))</pre>\
+    <p class="time">\(timeLeftText(secondsLeft))</p>\(warning)\
+    <form method="post" action="/r/\(htmlEscape(r.id))"><input type="hidden" name="token" value="\(htmlEscape(token))">\
+    <button type="submit" name="decision" value="deny">Deny</button>\(allow)</form>
+    """)
+}
+
+struct HTTPRequest: Equatable {
+  let method: String
+  let path: String
+  let headers: [String: String]
+  let body: Data
+}
+
+let httpRequest = { (raw: Data) -> HTTPRequest? in
+  let data = Data(raw)
+  guard data.count <= maxRequestSize, let end = data.range(of: Data("\r\n\r\n".utf8)),
+        let head = String(data: data[..<end.lowerBound], encoding: .utf8) else { return nil }
+  var lines = head.components(separatedBy: "\r\n")
+  let start = lines.removeFirst().split(separator: " ", omittingEmptySubsequences: false)
+  guard start.count == 3, ["HTTP/1.1", "HTTP/1.0"].contains(start[2]), start[1].hasPrefix("/"),
+        !start[0].isEmpty, start[0].allSatisfy({ $0.isUppercase }) else { return nil }
+  var headers: [String: String] = [:]
+  for line in lines {
+    guard let colon = line.firstIndex(of: ":") else { return nil }
+    let name = line[..<colon].lowercased()
+    guard !name.isEmpty, !name.contains(where: \.isWhitespace), headers[name] == nil else { return nil }
+    headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+  }
+  guard headers["transfer-encoding"] == nil, let length = Int(headers["content-length"] ?? "0"), length >= 0 else { return nil }
+  let body = data[end.upperBound...]
+  guard body.count >= length else { return nil }
+  return HTTPRequest(method: String(start[0]), path: String(start[1]), headers: headers, body: Data(body.prefix(length)))
+}
+
+let httpReasons = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found"]
+
+let httpResponse = { (status: Int, html: String) -> Data in
+  let body = Data(html.utf8)
+  let head = [
+    "HTTP/1.1 \(status) \(httpReasons[status] ?? "Error")",
+    "Content-Type: text/html; charset=utf-8",
+    "Content-Length: \(body.count)",
+    "Connection: close",
+    "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options: nosniff",
+    "Referrer-Policy: no-referrer",
+    "Cache-Control: no-store",
+  ].joined(separator: "\r\n")
+  return Data((head + "\r\n\r\n").utf8) + body
+}
+
+let formValues = { (body: Data) -> [String: String] in
+  var values: [String: String] = [:]
+  var repeated: Set<String> = []
+  for pair in String(decoding: body, as: UTF8.self).split(separator: "&") {
+    let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+    let decode = { (s: Substring) in s.replacingOccurrences(of: "+", with: " ").removingPercentEncoding }
+    guard let key = decode(parts[0]), let value = decode(parts.count == 2 ? parts[1] : "") else { continue }
+    if values[key] != nil { repeated.insert(key) }
+    values[key] = value
+  }
+  repeated.forEach { values[$0] = nil }
+  return values
+}
+
+let routeFamilies: Set<String> = ["r"]
+
+let route = { (path: String) -> (family: String, id: String)? in
+  let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+  guard parts.count == 3, parts[0].isEmpty, routeFamilies.contains(String(parts[1])),
+        parts[2].range(of: "^(codex-)?[0-9a-f]{32}$", options: .regularExpression) != nil else { return nil }
+  return (String(parts[1]), String(parts[2]))
+}
+
+let identityOK = { (header: String?, login: String?) -> Bool in
+  guard let header = header, let login = login, !login.isEmpty else { return false }
+  return header.caseInsensitiveCompare(login) == .orderedSame
+}
+
+let sameToken = { (a: String, b: String) -> Bool in
+  let x = Array(a.utf8), y = Array(b.utf8)
+  guard x.count == y.count, !x.isEmpty else { return false }
+  return zip(x, y).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+}
+
+let tailscaleSelf = { (data: Data) -> (login: String, host: String)? in
+  guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        root["BackendState"] as? String == "Running",
+        let me = root["Self"] as? [String: Any], let uid = me["UserID"] as? Int,
+        let user = (root["User"] as? [String: Any])?[String(uid)] as? [String: Any],
+        let login = user["LoginName"] as? String, !login.isEmpty,
+        var host = me["DNSName"] as? String else { return nil }
+  while host.hasSuffix(".") { host.removeLast() }
+  return host.isEmpty ? nil : (login, host)
+}
+
+let approvalAlert = { (r: ApprovalRequest, host: String?) -> Alert in
+  Alert(title: "\(r.agent) wants approval", body: "\(approvalAction(r.kind)) in \(r.folder). Tap to review.",
+        priority: 5, tags: "warning", click: host.map { "https://\($0):\(servePort)/r/\(r.id)" })
+}
+
+let approvalLogLine = { (date: Date, r: ApprovalRequest, allowed: Bool, login: String) -> String in
+  let clean = { (s: String) in s.components(separatedBy: .controlCharacters).joined(separator: " ") }
+  return [ISO8601DateFormatter().string(from: date), r.agent, r.folder, r.tool, allowed ? "allow" : "deny", login]
+    .map(clean).joined(separator: "\t") + "\n"
+}
+
+let lastDecisionText = { (r: ApprovalRequest, allowed: Bool, clock: String) -> String in
+  let what: String
+  switch r.kind {
+  case .command: what = r.detail.split(whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
+  case .file: what = "\(r.tool) \((r.detail as NSString).lastPathComponent)"
+  case .other: what = r.tool
+  }
+  return "Last: \(allowed ? "allowed" : "denied") \(what.prefix(40)) in \(r.folder) \u{00B7} \(clock)"
+}
+
+let approvalStatusText = { (tailscaleOK: Bool, serverOK: Bool, last: String?) -> (text: String, warning: Bool) in
+  if !tailscaleOK { return ("Tailscale isn't running", true) }
+  if !serverOK { return ("Couldn't open port \(approvalPort)", true) }
+  return (last ?? "Ready \u{00B7} prompts reach your phone when you're away", false)
 }

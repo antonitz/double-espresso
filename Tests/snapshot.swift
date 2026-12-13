@@ -44,6 +44,14 @@ enum Snapshot {
       ("battery-off", state(.off) { $0.lastOn = .agents; $0.percent = 12 }),
       ("alerts-on", state(.agents) { $0.alertsOn = true }),
       ("alerts-error", state(.always) { $0.alertsOn = true; $0.alertError = "Last alert didn't send" }),
+      ("approvals-ready", state(.agents) { $0.alertsOn = true; $0.approvalsOn = true }),
+      ("approvals-last", state(.agents) {
+        $0.alertsOn = true; $0.approvalsOn = true; $0.approvalsClaude = true
+        $0.approvalStatus = approvalStatusText(true, true, "Last: allowed git commit in my-repo \u{00B7} 5:02 PM")
+      }),
+      ("approvals-no-tailscale", state(.always) {
+        $0.alertsOn = true; $0.approvalsOn = true; $0.approvalStatus = approvalStatusText(false, true, nil)
+      }),
       ("no-battery", state(.always) { $0.hasBattery = false; $0.thermal = .fair }),
     ]
     let failed = state(.always) { $0.onBattery = false; $0.percent = 100 }

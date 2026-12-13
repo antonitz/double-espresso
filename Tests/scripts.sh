@@ -64,6 +64,41 @@ hook '{"session_id":"../../evil","cwd":"/x"}' ask
 [ -f "$AK/evil" ] && [ ! -e "$T/evil" ] || fail hook_ask_traversal; ok hook_ask_traversal
 rm -rf "$AK"
 
+D="$T/.double-espresso"; RQ="$D/requests"
+REQ='{"session_id":"ap-1","cwd":"/Users/x/Ap","tool_name":"Bash","tool_input":{"command":"git commit -m \"a\nb\""}}'
+approve() { printf '%s' "$REQ" | HOME="$T" DE_APPROVE_WAIT=${WAIT:-5} sh "$ROOT/Sources/hook.sh" approve "$@"; }
+answer() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    for j in "$RQ"/*.json; do [ -e "$j" ] && { cp "$j" "$T/seen.json"; stat -f %Lp "$j" > "$T/perm"; touch "${j%.json}.$1"; return; }; done
+    sleep 0.3
+  done
+}
+quick() { s=$(date +%s); out=$(approve "$@"); [ -z "$out" ] && [ $(($(date +%s) - s)) -le 1 ] && [ -z "$(ls "$RQ" 2>/dev/null)" ]; }
+mkdir -p "$D"; touch "$D/heartbeat" "$D/away"
+quick && [ "$(cat "$D/asks/ap-1")" = "/Users/x/Ap" ] || fail approve_off; ok approve_off
+rm -rf "$D/asks"; echo codex > "$D/approvals-on"
+quick && [ -f "$D/asks/ap-1" ] || fail approve_other_agent; ok approve_other_agent
+echo "codex claude" > "$D/approvals-on"; rm -f "$D/away"; rm -rf "$D/asks"
+quick && [ -f "$D/asks/ap-1" ] || fail approve_not_away; ok approve_not_away
+touch "$D/away"; touch -t "$(date -v-1M +%Y%m%d%H%M.%S)" "$D/heartbeat"; rm -rf "$D/asks"
+quick codex && [ -f "$D/asks/codex-ap-1" ] || fail approve_stale; ok approve_stale
+rm -rf "$D/asks"; touch "$D/heartbeat"
+answer allow & out=$(approve codex); wait
+[ "$out" = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ] || fail approve_allow; ok approve_allow
+cmp -s "$T/seen.json" <(printf '%s' "$REQ") || fail approve_raw; ok approve_raw
+[ -z "$(ls "$RQ")" ] && [ ! -e "$D/asks" ] && [ "$(stat -f %Lp "$RQ")" = 700 ] && [ "$(cat "$T/perm")" = 600 ] || fail approve_cleanup; ok approve_cleanup
+answer deny & out=$(approve); wait
+[ "$out" = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from your phone."}}}' ] && [ -z "$(ls "$RQ")" ] || fail approve_deny; ok approve_deny
+( for _ in 1 2 3 4 5 6 7 8 9 10; do ls "$RQ"/codex-*.json >/dev/null 2>&1 && { ls "$RQ" > "$T/names"; touch -t "$(date -v-1M +%Y%m%d%H%M.%S)" "$D/heartbeat"; break; }; sleep 0.3; done ) &
+out=$(approve codex); wait
+[ -z "$out" ] && [ -z "$(ls "$RQ")" ] && grep -Eq '^codex-[0-9a-f]{32}\.json$' "$T/names" || fail approve_stops_stale; ok approve_stops_stale
+touch "$D/heartbeat"
+( sleep 1; rm -f "$D/away" ) & s=$(date +%s); out=$(WAIT=30 approve); wait
+[ -z "$out" ] && [ $(($(date +%s) - s)) -le 4 ] && [ -z "$(ls "$RQ")" ] || fail approve_back; ok approve_back
+touch "$D/away"; s=$(date +%s); out=$(WAIT=2 approve)
+[ -z "$out" ] && [ -z "$(ls "$RQ")" ] && [ $(($(date +%s) - s)) -ge 2 ] || fail approve_timeout; ok approve_timeout
+rm -rf "$D/asks" "$D/away" "$D/approvals-on"
+
 hook 'not json' start
 [ -z "$(ls "$A" 2>/dev/null)" ] || fail hook_garbage; ok hook_garbage
 
