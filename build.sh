@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 T=$(mktemp -d)/tests
 swiftc -o "$T" Sources/Core.swift Tests/main.swift
 "$T"
+bash Tests/scripts.sh
 
 APP="build/Double Espresso.app"
 rm -rf "$APP"
@@ -24,5 +25,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>LSUIElement</key><true/>
 </dict></plist>
 EOF
+mkdir -p "$APP/Contents/Resources"
+cp Sources/hook.sh Sources/watchdog.sh "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
 echo "Built $APP"

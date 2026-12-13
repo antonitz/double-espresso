@@ -1,0 +1,52 @@
+#!/bin/bash
+# Shell tests for Sources/hook.sh and Sources/watchdog.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+A="$T/.double-espresso/active"
+
+cat > "$T/pmset" <<'FAKE'
+#!/bin/sh
+if [ "$1" = "-g" ]; then printf ' SleepDisabled\t\t%s\n' "$STATE"; else echo "$@" >> "$CALLS"; fi
+FAKE
+chmod +x "$T/pmset"
+export CALLS="$T/calls"
+
+fail() { echo "FAIL $1"; exit 1; }
+ok() { echo "ok $1"; }
+hook() { printf '%s' "$1" | HOME="$T" sh "$ROOT/Sources/hook.sh" "$2"; }
+
+hook '{"session_id":"abc-123","hook_event_name":"Stop"}' start
+[ -f "$A/abc-123" ] || fail hook_start; ok hook_start
+
+hook '{"session_id":"abc-123","hook_event_name":"Stop"}' stop
+[ ! -e "$A/abc-123" ] || fail hook_stop; ok hook_stop
+
+hook '{"session_id":"../../evil"}' start
+[ -f "$A/evil" ] && [ ! -e "$T/evil" ] && [ "$(ls "$A")" = "evil" ] || fail hook_traversal; ok hook_traversal
+rm -f "$A/evil"
+
+hook '{
+  "cwd": "/x",
+  "session_id": "multi-1"
+}' start
+[ -f "$A/multi-1" ] || fail hook_multiline; ok hook_multiline
+rm -f "$A/multi-1"
+
+hook 'not json' start
+[ -z "$(ls "$A" 2>/dev/null)" ] || fail hook_garbage; ok hook_garbage
+
+HOME="$T" sh "$ROOT/Sources/hook.sh" start </dev/null || fail hook_empty; ok hook_empty
+env -u HOME sh "$ROOT/Sources/hook.sh" start </dev/null || fail hook_nohome; ok hook_nohome
+
+wd() { : > "$CALLS"; STATE=$1 PMSET="$T/pmset" sh "$ROOT/Sources/watchdog.sh" "$T/hb"; }
+rm -f "$T/hb"; touch -t "$(date -v-5M +%Y%m%d%H%M.%S)" "$T/hb"
+wd 1; grep -q -- '-a disablesleep 0' "$CALLS" || fail wd_stale; ok wd_stale
+touch "$T/hb"
+wd 1; [ ! -s "$CALLS" ] || fail wd_fresh; ok wd_fresh
+touch -t "$(date -v-5M +%Y%m%d%H%M.%S)" "$T/hb"
+wd 0; [ ! -s "$CALLS" ] || fail wd_enabled; ok wd_enabled
+rm -f "$T/hb"
+wd 1; grep -q -- '-a disablesleep 0' "$CALLS" || fail wd_missing; ok wd_missing
