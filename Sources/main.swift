@@ -3,25 +3,32 @@ import IOKit.ps
 import SwiftUI
 
 let homeDir = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
-let settingsPath = homeDir + "/.claude/settings.json"
 let stateDir = homeDir + "/.double-espresso"
+let backupPath = homeDir + "/.claude/settings.json.double-espresso-backup"
+let settingsFile = { () -> URL in URL(fileURLWithPath: homeDir + "/.claude/settings.json").resolvingSymlinksInPath() }
 
-let writeSettings = { (settings: [String: Any]) throws -> Void in
-  let out = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-  try FileManager.default.createDirectory(atPath: (settingsPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try out.write(to: URL(fileURLWithPath: settingsPath), options: .atomic)
+let writeSettings = { (target: URL, out: Data, backup: Data?) throws -> Void in
+  let fm = FileManager.default
+  let perms = (try? fm.attributesOfItem(atPath: target.path))?[.posixPermissions]
+  let mask = umask(0o077)
+  defer { umask(mask) }
+  try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+  if let backup = backup { try backup.write(to: URL(fileURLWithPath: backupPath), options: .atomic) }
+  try out.write(to: target, options: .atomic)
+  if let perms = perms { try fm.setAttributes([.posixPermissions: perms], ofItemAtPath: target.path) }
 }
 
 if CommandLine.arguments.contains("--remove-hooks") {
-  guard let parsed = parseSettings(FileManager.default.contents(atPath: settingsPath)) else {
+  let target = settingsFile()
+  guard let data = FileManager.default.contents(atPath: target.path),
+        String(decoding: data, as: UTF8.self).contains(hookMarker) else { exit(0) }
+  guard let parsed = parseSettings(data), let out = settingsData(removingHooks(parsed)) else {
     FileHandle.standardError.write(Data("settings.json is not valid JSON; left unchanged\n".utf8))
     exit(1)
   }
-  if FileManager.default.fileExists(atPath: settingsPath) {
-    do { try writeSettings(removingHooks(parsed)) } catch {
-      FileHandle.standardError.write(Data("could not write settings.json: \(error.localizedDescription)\n".utf8))
-      exit(1)
-    }
+  do { try writeSettings(target, out, nil) } catch {
+    FileHandle.standardError.write(Data("could not write settings.json: \(error.localizedDescription)\n".utf8))
+    exit(1)
   }
   exit(0)
 }
@@ -61,6 +68,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   var activity: NSObjectProtocol?
   var popoverClosed = Date.distantPast
   var status = ""
+  var applyFailed = Date.distantPast
 
   lazy var mode: Mode = {
     if let stored = defaults.string(forKey: "mode"), let m = Mode(rawValue: stored) { return m }
@@ -89,6 +97,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
     let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(timer, forMode: .common)
+    if mode == .agents { _ = installHook() }
     tick()
   }
 
@@ -122,10 +131,16 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let thermal = ProcessInfo.processInfo.thermalState
     let hot = [.serious, .critical].contains(thermal)
     let working = sessions()
-    let d = decide(mode, b.onBattery, b.percent, hot, working.count, batteryOff)
-    if mode != .off && d.mode == .off { batteryOff = true }
-    mode = d.mode
-    if d.block != readEnabled() { setEnabled(d.block) }
+    let wanted = decide(mode, b.onBattery, b.percent, hot, working.count, batteryOff)
+    batteryOff = nextBatteryOff(mode, wanted.mode, batteryOff, false)
+    mode = wanted.mode
+    var actual = readEnabled()
+    if wanted.block != actual && Date().timeIntervalSince(applyFailed) >= 60 {
+      setEnabled(wanted.block)
+      actual = readEnabled()
+      applyFailed = actual == wanted.block ? .distantPast : Date()
+    }
+    let d = applied(wanted, actual)
     status = d.status
     level = CGFloat(steamLevel(mode, d.block))
     model.mode = mode
@@ -163,42 +178,47 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     return a.runModal() == .alertFirstButtonReturn
   }
 
-  func hooksReady() -> Bool {
+  func installHook() -> Bool {
     let fm = FileManager.default
-    let existing = fm.contents(atPath: settingsPath)
-    if let text = existing.flatMap({ String(data: $0, encoding: .utf8) }), text.contains(hookMarker) { return true }
-    guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh") else {
+    let hookPath = stateDir + "/hook.sh"
+    guard let bundled = Bundle.main.path(forResource: "hook", ofType: "sh") else { return false }
+    try? fm.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
+    try? fm.removeItem(atPath: hookPath)
+    return (try? fm.copyItem(atPath: bundled, toPath: hookPath)) != nil
+  }
+
+  func hooksReady() -> Bool {
+    guard installHook() else {
       _ = alert("Couldn't add hooks", "Double Espresso is missing a file. Reinstall it, then try again.")
       return false
     }
-    guard let parsed = parseSettings(existing) else {
-      _ = alert("Couldn't read settings", "Couldn't read ~/.claude/settings.json (it isn't valid JSON). Nothing was changed.")
-      return false
+    let hookPath = stateDir + "/hook.sh"
+    let read = { () -> (target: URL, data: Data?, out: Data?)? in
+      let target = settingsFile()
+      let data = FileManager.default.contents(atPath: target.path)
+      if let text = data.map({ String(decoding: $0, as: UTF8.self) }), text.contains(hookMarker) { return (target, data, nil) }
+      guard let parsed = parseSettings(data) else {
+        _ = self.alert("Couldn't read settings", "~/.claude/settings.json isn't valid JSON. Nothing was changed.")
+        return nil
+      }
+      guard let out = hookedSettings(parsed, hookPath) else {
+        _ = self.alert("Couldn't add hooks", "~/.claude/settings.json has an unexpected hooks layout. Nothing was changed.")
+        return nil
+      }
+      return (target, data, out)
     }
+    guard let first = read() else { return false }
+    if first.out == nil { return true }
     guard alert("Add Claude Code hooks?",
                 "This adds 4 small hooks to ~/.claude/settings.json so Double Espresso can tell when Claude Code is working. A backup is saved as settings.json.double-espresso-backup.",
                 buttons: ["Add hooks", "Cancel"]) else { return false }
-    let hookPath = stateDir + "/hook.sh"
-    let updated = addingHooks(parsed, hookPath)
-    guard let out = try? JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
-          String(data: out, encoding: .utf8)?.contains(hookMarker) == true
-    else {
-      _ = alert("Couldn't add hooks", "Couldn't add hooks: ~/.claude/settings.json has an unexpected hooks layout. Nothing was changed.")
-      return false
-    }
+    guard let fresh = read() else { return false }
+    guard let out = fresh.out else { return true }
     do {
-      try fm.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
-      try? fm.removeItem(atPath: hookPath)
-      try fm.copyItem(atPath: bundled, toPath: hookPath)
-      if existing != nil {
-        let backup = settingsPath + ".double-espresso-backup"
-        try? fm.removeItem(atPath: backup)
-        try fm.copyItem(atPath: settingsPath, toPath: backup)
-      }
-      try writeSettings(updated)
+      try writeSettings(fresh.target, out, fresh.data)
       return true
     } catch {
-      _ = alert("Couldn't add hooks", "Couldn't add hooks: \(error.localizedDescription) Nothing was changed.")
+      _ = alert("Couldn't add hooks", "\(error.localizedDescription) Nothing was changed.")
       return false
     }
   }
@@ -206,10 +226,9 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   func setMode(_ new: Mode) {
     if new == .agents && mode != .agents && !hooksReady() { return tick() }
     if new != .off { lastOn = new }
-    if new != mode {
-      mode = new
-      batteryOff = false
-    }
+    batteryOff = nextBatteryOff(mode, new, batteryOff, true)
+    mode = new
+    applyFailed = .distantPast
     tick()
   }
 

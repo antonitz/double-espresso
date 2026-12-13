@@ -14,7 +14,7 @@ final class PanelModel: ObservableObject {
   var quit: () -> Void = {}
 
   var batteryLine: String { batteryText(onBattery, charging, percent) }
-  var heatLine: String { heatText(thermal) }
+  var heatLine: String { heatText(thermal, mode != .off) }
 }
 
 private struct RowStyle: ButtonStyle {

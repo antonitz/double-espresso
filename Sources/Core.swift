@@ -15,7 +15,7 @@ struct Decision: Equatable {
   let block: Bool
   let mode: Mode
   let status: String
-  var detail: String = ""
+  let detail: String
 }
 
 let batteryOffDecision = Decision(
@@ -43,6 +43,17 @@ let decide = { (mode: Mode, onBattery: Bool, percent: Int, hot: Bool, working: I
     detail: "The Mac stays awake with the lid closed until they finish.")
 }
 
+let applied = { (d: Decision, actual: Bool) -> Decision in
+  guard d.block && !actual else { return d }
+  return Decision(
+    block: false, mode: d.mode, status: "Couldn't keep the Mac awake",
+    detail: "Run double-espresso-setup (or ./install.sh) again, then try again.")
+}
+
+let nextBatteryOff = { (before: Mode, after: Mode, batteryOff: Bool, byUser: Bool) -> Bool in
+  before == after ? batteryOff : !byUser && after == .off
+}
+
 let sessionName = { (cwd: String) -> String in
   let name = (cwd as NSString).lastPathComponent
   return name.isEmpty || name == "/" ? "Claude Code session" : name
@@ -61,11 +72,11 @@ let workingText = { (age: TimeInterval) -> String in
   return duration == "just now" ? "working \u{00B7} just now" : "working \(duration)"
 }
 
-let heatText = { (state: ProcessInfo.ThermalState) -> String in
+let heatText = { (state: ProcessInfo.ThermalState, running: Bool) -> String in
   switch state {
   case .nominal: return "Normal temperature"
   case .fair: return "Mac is warm"
-  case .serious, .critical: return "Paused: Mac is hot"
+  case .serious, .critical: return running ? "Paused: Mac is hot" : "Mac is hot"
   @unknown default: return "Normal temperature"
   }
 }
@@ -154,4 +165,14 @@ let addingHooks = { (settings: [String: Any], hookPath: String) -> [String: Any]
   }
   result["hooks"] = hooks
   return result
+}
+
+let settingsData = { (settings: [String: Any]) -> Data? in
+  try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+}
+
+let hookedSettings = { (settings: [String: Any], hookPath: String) -> Data? in
+  guard let out = settingsData(addingHooks(settings, hookPath)),
+        String(decoding: out, as: UTF8.self).contains(hookMarker) else { return nil }
+  return out
 }

@@ -38,11 +38,14 @@ enum Snapshot {
         ]
       }),
       ("hot", state(.always) { $0.thermal = .serious }),
+      ("off-hot", state(.off) { $0.thermal = .serious }),
       ("battery-off", state(.off) { $0.lastOn = .agents; $0.percent = 12 }),
       ("no-battery", state(.always) { $0.hasBattery = false; $0.thermal = .fair }),
     ]
+    let failed = state(.always) { $0.onBattery = false; $0.percent = 100 }
+    failed.decision = applied(failed.decision, false)
 
-    for (name, model) in states {
+    for (name, model) in states + [("couldnt-keep-awake", failed)] {
       for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         let host = NSHostingView(rootView: PanelView(model: model))
         let size = host.fittingSize

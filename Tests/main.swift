@@ -44,10 +44,26 @@ precondition(durationText(7200) == "2 h")
 precondition(workingText(5) == "working \u{00B7} just now")
 precondition(workingText(720) == "working 12 min")
 
-precondition(heatText(.nominal) == "Normal temperature")
-precondition(heatText(.fair) == "Mac is warm")
-precondition(heatText(.serious) == "Paused: Mac is hot")
-precondition(heatText(.critical) == "Paused: Mac is hot")
+precondition(heatText(.nominal, true) == "Normal temperature")
+precondition(heatText(.fair, true) == "Mac is warm")
+precondition(heatText(.serious, true) == "Paused: Mac is hot")
+precondition(heatText(.critical, true) == "Paused: Mac is hot")
+precondition(heatText(.serious, false) == "Mac is hot")
+precondition(heatText(.nominal, false) == "Normal temperature")
+
+let awake = decide(.always, false, 100, false, 0, false)
+precondition(applied(awake, true) == awake)
+precondition(applied(awake, false) == Decision(
+  block: false, mode: .always, status: "Couldn't keep the Mac awake",
+  detail: "Run double-espresso-setup (or ./install.sh) again, then try again."))
+let waiting = decide(.agents, false, 100, false, 0, false)
+precondition(applied(waiting, false) == waiting)
+
+precondition(nextBatteryOff(.always, .off, false, false))
+precondition(nextBatteryOff(.off, .off, true, false))
+precondition(!nextBatteryOff(.off, .always, true, true))
+precondition(!nextBatteryOff(.always, .off, false, true))
+precondition(nextBatteryOff(.agents, .agents, true, true))
 
 precondition(batteryText(true, false, 82) == "82% on battery \u{00B7} turns off below 15%")
 precondition(batteryText(false, true, 82) == "82% \u{00B7} charging")
@@ -96,6 +112,11 @@ let userEmpty: [String: Any] = ["hooks": ["Notification": [[String: Any]](), "St
 let keptEmpty = removingHooks(userEmpty)["hooks"] as! [String: [[String: Any]]]
 precondition(keptEmpty["Notification"]!.isEmpty)
 precondition((keptEmpty["Stop"]![0]["hooks"] as! [[String: Any]]).isEmpty)
+let hooked = String(decoding: hookedSettings(existing, p)!, as: UTF8.self)
+precondition(hooked.contains("\"sh '\(p)' start\"") && hooked.contains("\"model\" : \"opus\""))
+precondition(hookedSettings(odd, p) == nil)
+precondition(hookedSettings(oddEvent, p) == nil)
+precondition(parseSettings(settingsData(["a": "/b"]))!["a"] as? String == "/b")
 precondition(parseSettings(nil)!.isEmpty)
 precondition(parseSettings("{".data(using: .utf8)) == nil)
 precondition(parseSettings("[]".data(using: .utf8)) == nil)
