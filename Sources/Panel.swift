@@ -34,6 +34,27 @@ private struct RowStyle: ButtonStyle {
   }
 }
 
+private struct FocusRing: ViewModifier {
+  @ViewBuilder func body(content: Content) -> some View {
+    if #available(macOS 12, *) { content.modifier(Ring()) } else { content }
+  }
+
+  @available(macOS 12, *)
+  private struct Ring: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+      content
+        .focused($focused)
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(Color.accentColor, lineWidth: 2)
+            .opacity(focused ? 1 : 0)
+        )
+    }
+  }
+}
+
 private struct Caption: View {
   let text: String
 
@@ -157,6 +178,7 @@ struct PanelView: View {
       }
     }
     .buttonStyle(RowStyle())
+    .modifier(FocusRing())
     .accessibilityLabel("\(title): \(detail)")
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
@@ -224,6 +246,7 @@ struct PanelView: View {
       }
     }
     .buttonStyle(RowStyle())
+    .modifier(FocusRing())
     .keyboardShortcut("q")
     .accessibilityLabel("Quit Double Espresso. Sleep goes back to normal")
   }
