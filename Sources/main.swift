@@ -152,6 +152,9 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     model.charging = b.charging
     model.percent = b.percent
     model.thermal = thermal
+    DispatchQueue.main.async { [self] in
+      if let size = popover.contentViewController?.view.fittingSize { popover.contentSize = size }
+    }
     refresh()
   }
 
