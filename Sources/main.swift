@@ -350,7 +350,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     if first.out == nil { return true }
     let file = settingsFile(hookTarget).lastPathComponent
     guard alert("\(first.partial ? "Update" : "Add") \(hookTarget.name) hooks?",
-                "This adds \(hookTarget.entries.count) small hooks to \(path) so Double Espresso can tell when \(hookTarget.name) is working or needs you.\(hookTarget.note) A backup is saved as \(file).double-espresso-backup.",
+                "\(first.partial ? "This updates Double Espresso's hooks in" : "This adds \(hookTarget.entries.count) small hooks to") \(path) so Double Espresso can tell when \(hookTarget.name) is working or needs you.\(hookTarget.note) A backup is saved as \(file).double-espresso-backup.",
                 buttons: [first.partial ? "Update hooks" : "Add hooks", "Cancel"]) else { return false }
     guard let fresh = read() else { return false }
     guard let out = fresh.out else { return true }
