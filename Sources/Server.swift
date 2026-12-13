@@ -28,6 +28,11 @@ func runTool(_ args: [String], input: Data? = nil, environment: [String: String]
   return (p.terminationStatus, data, message)
 }
 
+let serve = { () -> (status: Int32, out: Data, err: String) in
+  guard let cli = tailscaleCLI() else { return (-1, Data(), "Tailscale isn't installed") }
+  return runTool([cli, "serve", "--bg", "--https=\(servePort)", "http://127.0.0.1:\(approvalPort)"])
+}
+
 let randomHex = { () -> String? in
   var bytes = [UInt8](repeating: 0, count: 16)
   guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
@@ -38,10 +43,13 @@ let reauthScript = { () -> String? in
   [homeDir + "/.local/bin/reauth", homeDir + "/.claude/scripts/reauth"].first { FileManager.default.isExecutableFile(atPath: $0) }
 }
 
-let reauthFolder: String = {
-  var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-  return confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 ? String(cString: buffer) + "reauth" : ""
-}()
+let reauthFolder = homeDir + "/Library/Application Support/reauth"
+
+let ownItem = { (path: String, type: mode_t) -> mode_t? in
+  var info = stat()
+  guard lstat(path, &info) == 0, info.st_mode & S_IFMT == type, info.st_uid == getuid() else { return nil }
+  return info.st_mode & 0o777
+}
 
 struct SignIn {
   let pid: Int32
@@ -59,11 +67,11 @@ let pendingSignIn = { () -> (pid: Int32, account: String, link: String, expires:
   let read = { (name: String, limit: Int) -> String? in
     FileHandle(forReadingAtPath: "\(reauthFolder)/\(name)").map { String(decoding: $0.readData(ofLength: limit), as: UTF8.self) }
   }
-  guard !reauthFolder.isEmpty, let pid = read("pid", 32).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }), pid > 1,
+  guard ownItem(reauthFolder, S_IFDIR) == 0o700, ownItem(reauthFolder + "/in", S_IFIFO) != nil,
+        let pid = read("pid", 32).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }), pid > 1,
         let modified = (try? fm.attributesOfItem(atPath: reauthFolder + "/pid"))?[.modificationDate] as? Date,
-        String(decoding: runTool(["/bin/ps", "-p", String(pid), "-o", "command="]).out, as: UTF8.self).contains("auth login"),
         let account = read("account", 512)?.trimmingCharacters(in: .whitespacesAndNewlines),
-        account.range(of: "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$", options: .regularExpression) != nil,
+        isReauthCommand(String(decoding: runTool(["/bin/ps", "-p", String(pid), "-o", "command="]).out, as: UTF8.self), account),
         let link = read("out", 65536).flatMap(reauthLink) else { return nil }
   return (pid, account, link, modified.addingTimeInterval(reauthTTL))
 }
@@ -272,7 +280,8 @@ final class Approvals {
   private func respond(_ request: HTTPRequest?, _ reply: @escaping (Data) -> Void) {
     guard let request = request else { return reply(badRequest) }
     let header = request.headers["tailscale-user-login"]
-    guard identity(header), let login = header else { return reply(httpResponse(403, messagePage("Not allowed."))) }
+    guard identity(header), let login = header, hostOK(request.headers["host"], host),
+          fetchSiteOK(request.headers["sec-fetch-site"]) else { return reply(httpResponse(403, messagePage("Not allowed."))) }
     guard let r = route(request.path), ["GET", "POST"].contains(request.method) else { return reply(gone) }
     if r.family == "s" { return respondSignIn(request, r.id, login, reply) }
     reply(respondApproval(request, r.id, login))

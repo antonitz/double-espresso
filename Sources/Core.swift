@@ -564,8 +564,14 @@ let lastDecisionText = { (r: ApprovalRequest, allowed: Bool, clock: String) -> S
   return "Last: \(allowed ? "allowed" : "denied") \(what.prefix(40)) in \(r.folder) \u{00B7} \(clock)"
 }
 
-let approvalStatusText = { (tailscaleOK: Bool, serverOK: Bool, last: String?) -> (text: String, warning: Bool) in
+let shortReason = { (output: String) -> String in
+  let line = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+  return line.map { String($0.prefix(80)) } ?? "tailscale serve failed"
+}
+
+let approvalStatusText = { (tailscaleOK: Bool, serverOK: Bool, serveError: String?, last: String?) -> (text: String, warning: Bool) in
   if !tailscaleOK { return ("Tailscale isn't running", true) }
+  if let serveError { return ("Couldn't start the private page: \(serveError)", true) }
   if !serverOK { return ("Couldn't open port \(approvalPort)", true) }
   return (last ?? "Ready \u{00B7} prompts reach your phone when you're away", false)
 }
@@ -573,9 +579,30 @@ let approvalStatusText = { (tailscaleOK: Bool, serverOK: Bool, last: String?) ->
 let reauthTTL: TimeInterval = 600
 
 let reauthLink = { (out: String) -> String? in
-  out.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
-    .first { $0.range(of: #"^https://accounts\.google\.com/\S+$"#, options: .regularExpression) != nil }
+  guard let link = out.split(whereSeparator: \.isNewline).lazy.map({ $0.trimmingCharacters(in: .whitespaces) })
+          .first(where: { $0.range(of: #"^https://accounts\.google\.com/\S+$"#, options: .regularExpression) != nil }),
+        let url = URLComponents(string: link), url.scheme == "https", url.host == "accounts.google.com",
+        url.port == nil, url.user == nil, url.password == nil, url.fragment == nil, url.percentEncodedPath == "/o/oauth2/auth" else { return nil }
+  let query = url.queryItems ?? []
+  let only = { (name: String, value: String) in query.filter { $0.name == name }.map(\.value) == [value] }
+  return only("client_id", "32555940559.apps.googleusercontent.com") && only("redirect_uri", "https://sdk.cloud.google.com/authcode.html")
+    ? link : nil
 }
+
+let isAccount = { (account: String) -> Bool in
+  account.range(of: #"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+$"#, options: .regularExpression) != nil
+}
+
+let isReauthCommand = { (command: String, account: String) -> Bool in
+  isAccount(account) && ["gcloud", "gcloud.py"].contains { command.contains("\($0) auth login \(account) --no-launch-browser") }
+}
+
+let hostOK = { (host: String?, dnsName: String?) -> Bool in
+  guard let host = host?.lowercased(), let name = dnsName?.lowercased(), !name.isEmpty else { return false }
+  return host == name || host == "\(name):\(servePort)"
+}
+
+let fetchSiteOK = { (site: String?) -> Bool in site.map { ["same-origin", "none"].contains($0.lowercased()) } ?? true }
 
 let isSignInCode = { (code: String) -> Bool in
   code.range(of: "^[A-Za-z0-9/_.-]{10,255}$", options: .regularExpression) != nil

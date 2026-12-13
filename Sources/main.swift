@@ -157,6 +157,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   }
 
   let approvals = Approvals(stateDir: stateDir)
+  var serveError: String?
 
   var lastAlertState: AlertState?
 
@@ -197,12 +198,22 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(timer, forMode: .common)
     if mode == .agents || approvalsOn { _ = installHook() }
-    if approvalsOn { approvals.start() }
+    if approvalsOn {
+      approvals.start()
+      DispatchQueue.global().async { [weak self] in
+        let served = serve()
+        DispatchQueue.main.async {
+          self?.serveError = served.status == 0 ? nil : shortReason(served.err.isEmpty ? String(decoding: served.out, as: UTF8.self) : served.err)
+          self?.showApprovals()
+        }
+      }
+    }
     tick()
   }
 
   func applicationWillTerminate(_: Notification) {
     if readEnabled() { setEnabled(false) }
+    if approvalsOn, let cli = tailscaleCLI() { _ = runTool([cli, "serve", "--https=\(servePort)", "off"]) }
     approvals.stop()
   }
 
@@ -355,7 +366,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   func showApprovals() {
     model.approvalsOn = approvalsOn
     model.approvalsClaude = approvalsClaude
-    model.approvalStatus = approvalStatusText(approvals.tailscaleOK, approvals.serverOK, approvals.last)
+    model.approvalStatus = approvalStatusText(approvals.tailscaleOK, approvals.serverOK, serveError, approvals.last)
     model.reauth = approvals.reauth != nil
   }
 
@@ -368,7 +379,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       approvalsOn = false
       return
     }
-    guard let cli = tailscaleCLI() else {
+    guard tailscaleCLI() != nil else {
       if alert("Phone approvals need Tailscale",
                "Tailscale is a free private network for your own devices. Install it on this Mac and on your phone, sign in to the same account on both, then turn this on again.",
                buttons: ["Get Tailscale", "Cancel"]) {
@@ -377,11 +388,11 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       return
     }
     guard alert("Approve agent prompts from your phone?",
-                "Double Espresso will serve a private approval page on your Tailscale network (tailscale serve, never public). When you've been away from the Mac for 2 minutes, Codex permission prompts go to your phone through ntfy; the command itself only appears on that private page. Commands with sudo, rm -rf, force pushes and similar can only be approved at the Mac.",
+                "Double Espresso will serve a private approval page on your Tailscale network (tailscale serve, never public). When you've been away from the Mac for 2 minutes, Codex permission prompts go to your phone through ntfy; the command itself only appears on that private page. Commands with sudo, rm -rf, force pushes and similar can only be approved at the Mac. That list is a safety net, not a guarantee: read what you approve. Keep network access off in Codex's sandbox (the default).",
                 buttons: ["Turn on", "Cancel"]) else { return }
     if !alertsOn { setAlerts(true) }
     guard alertsOn, let topic = storedTopic() else { return }
-    let served = runTool([cli, "serve", "--bg", "--https=\(servePort)", "http://127.0.0.1:\(approvalPort)"])
+    let served = serve()
     guard served.status == 0 else {
       let output = served.err.isEmpty ? String(decoding: served.out, as: UTF8.self) : served.err
       _ = alert("Couldn't start tailscale serve",
@@ -393,6 +404,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       return
     }
     if isInstalled(codexHooks) && hookStateOf(codexHooks) != .complete { _ = hooksReady(codexHooks) }
+    serveError = nil
     approvalsOn = true
     approvals.start()
     if let url = alertURL(defaults.string(forKey: "ntfyServer") ?? "https://ntfy.sh", topic), let image = qrImage(url.absoluteString) {

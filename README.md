@@ -80,7 +80,7 @@ Answer Codex's permission prompts (and, if you want, Claude Code's) from your ph
 
 "Also Claude Code" adds the same hook to `~/.claude/settings.json`. Leave it off if you use Claude's Remote Control in the Claude app, or you'll get two pings for each Claude prompt (whichever you answer first wins).
 
-**Who can approve.** The page only answers requests that carry Tailscale's `Tailscale-User-Login` header for the same Tailscale account as the Mac. `tailscale serve` adds that header itself, so other people on a shared tailnet, and anyone who reads your ntfy topic, can't open it. Each page has a one-time form token, the server listens on 127.0.0.1 only, and the page loads nothing from other sites.
+**Who can approve.** The page only answers requests that carry Tailscale's `Tailscale-User-Login` header for the same Tailscale account as the Mac. `tailscale serve` adds that header itself, so other people on a shared tailnet, and anyone who reads your ntfy topic, can't open it. It also refuses requests addressed to any name other than your Mac's Tailscale name, and requests that another site started. Each page has a one-time form token, the server listens on 127.0.0.1 only, and the page loads nothing from other sites.
 
 **Only at the Mac.** These can be denied from the phone but only approved at the Mac:
 
@@ -90,17 +90,17 @@ Answer Codex's permission prompts (and, if you want, Claude Code's) from your ph
 - `curl` or `wget` piped into a shell, or run through `sh -c "$(curl ...)"`;
 - anything touching `~/.ssh`, `~/.claude/settings.json`, `~/.codex/` or `~/.double-espresso`.
 
-This list is a safety net, not a sandbox: a command written to hide what it does can get past it. Read what you approve.
+This list is a safety net, not a guarantee or a sandbox: a command written to hide what it does can get past it. Read what you approve.
 
 **Privacy.** The ntfy alert only carries the agent, the folder name and a link with the request id. The command never goes through ntfy.sh. Every answer is logged to `~/.double-espresso/approvals.log` (readable only by you): time, agent, folder, tool, allow or deny, and the Tailscale login that answered. The panel shows the last one.
 
-**Turning it off** runs `tailscale serve --https=8443 off`, denies any request still waiting, and stops the page. Quitting Double Espresso stops the page but leaves the `tailscale serve` setting, which then points at a closed port. `./uninstall.sh` removes it.
+**Turning it off** runs `tailscale serve --https=8443 off`, denies any request still waiting, and stops the page. Quitting Double Espresso also turns the `tailscale serve` setting off, and starting it again with phone approvals on turns it back on. If that fails, the panel says why. `./uninstall.sh` removes it too.
 
 ### gcloud sign-ins (reauth)
 
 This part only works with `reauth`, a personal helper script that renews a gcloud login from anywhere. If phone approvals are on and `reauth` is in `~/.local/bin` or `~/.claude/scripts`, the panel says "gcloud sign-ins via reauth too".
 
-When `reauth start` is waiting for a sign-in, Double Espresso sends one alert, "gcloud sign-in needed", that names only the account. Tapping it opens a private page on the same Tailscale address, with the same identity check. The page shows the account, the time left (10 minutes from `reauth start`), an **Open Google sign-in** button and a field for the code Google gives you. The link comes only from gcloud's own output and must start with `https://accounts.google.com/`. **Send code** hands the code to the waiting gcloud through `reauth finish --from-app`, and the page shows whether you're signed in. Each page works once.
+When `reauth start` is waiting for a sign-in, Double Espresso checks its state in `~/Library/Application Support/reauth` (a private folder you own, with a live `gcloud auth login` for that exact account). It then sends one alert, "gcloud sign-in needed", that names only the account. Tapping it opens a private page on the same Tailscale address, with the same identity check. The page shows the account, the time left (10 minutes from `reauth start`), an **Open Google sign-in** button and a field for the code Google gives you. The link comes only from gcloud's own output, and only if it is gcloud's own Google sign-in link (the `accounts.google.com` sign-in page, gcloud's client id and its usual return address). Otherwise no alert is sent. **Send code** hands the code to the waiting gcloud through `reauth finish --from-app`, and the page shows whether you're signed in. Each page works once.
 
 The code goes from your phone over Tailscale straight to the waiting gcloud. It's never stored, logged or sent anywhere else. `approvals.log` records only the time, the account, signed in or failed, and the Tailscale login.
 

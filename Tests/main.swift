@@ -355,24 +355,56 @@ precondition(lastDecisionText(bash, true, "5:02 PM") == "Last: allowed git commi
 precondition(lastDecisionText(edit, false, "5:02 PM") == "Last: denied Edit a.swift in my-repo \u{00B7} 5:02 PM")
 precondition(lastDecisionText(big, true, "1:00 AM") == "Last: allowed mcp__x__y in my-repo \u{00B7} 1:00 AM")
 
-precondition(approvalStatusText(true, true, nil) == ("Ready \u{00B7} prompts reach your phone when you're away", false))
-precondition(approvalStatusText(false, true, "Last: x") == ("Tailscale isn't running", true))
-precondition(approvalStatusText(true, false, nil).warning)
-precondition(approvalStatusText(true, true, "Last: x") == ("Last: x", false))
+precondition(approvalStatusText(true, true, nil, nil) == ("Ready \u{00B7} prompts reach your phone when you're away", false))
+precondition(approvalStatusText(false, true, "x", "Last: x") == ("Tailscale isn't running", true))
+precondition(approvalStatusText(true, false, nil, nil).warning)
+precondition(approvalStatusText(true, true, nil, "Last: x") == ("Last: x", false))
+precondition(approvalStatusText(true, false, "serve config denied", "Last: x") == ("Couldn't start the private page: serve config denied", true))
+precondition(shortReason("\n  error: no certs\nmore") == "error: no certs" && shortReason(" \n") == "tailscale serve failed")
+precondition(shortReason(String(repeating: "e", count: 200)).count == 80)
 
-let gLink = "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=x&state=y"
+let gClient = "client_id=32555940559.apps.googleusercontent.com"
+let gRedirect = "redirect_uri=https%3A%2F%2Fsdk.cloud.google.com%2Fauthcode.html"
+let gLink = "https://accounts.google.com/o/oauth2/auth?response_type=code&\(gClient)&\(gRedirect)&scope=openid&state=y"
 precondition(reauthLink("Go to the following link in your browser:\n\n    \(gLink)\n\nOnce finished, enter the code:") == gLink)
 precondition(reauthLink("\(gLink)\r\nhttps://accounts.google.com/second") == gLink)
-precondition(reauthLink("see https://accounts.google.com/x\nhttps://accounts.google.com/y") == "https://accounts.google.com/y")
-for bad in ["", "http://accounts.google.com/x", "https://accounts.google.com", "https://accounts.google.com.evil.com/x",
-            "https://evil.com/accounts.google.com/x", "javascript:alert(1)//https://accounts.google.com/x",
-            "javascript://accounts.google.com/%0aalert(1)", "HTTPS://accounts.google.com/x", "https://accounts.google.com/x y",
-            "https://accounts.google.com/x\"><script>", "https://accountsXgoogle.com/x", "https://login.google.com/x"] {
-  let found = reauthLink(bad)
-  precondition(found == nil || found!.hasPrefix("https://accounts.google.com/") && !found!.contains(" "), bad)
+precondition(reauthLink("see https://accounts.google.com/x\n\(gLink)") == gLink)
+precondition(reauthLink("https://accounts.google.com/o/oauth2/auth?x=1\n\(gLink)") == nil)
+let gPath = "https://accounts.google.com/o/oauth2/auth"
+for bad in [
+  "", "http://accounts.google.com/o/oauth2/auth?\(gClient)&\(gRedirect)", "HTTPS://accounts.google.com/o/oauth2/auth?\(gClient)&\(gRedirect)",
+  "https://accounts.google.com.evil.com/o/oauth2/auth?\(gClient)&\(gRedirect)", "https://evil.com/o/oauth2/auth?\(gClient)&\(gRedirect)",
+  "https://ACCOUNTS.google.com/o/oauth2/auth?\(gClient)&\(gRedirect)", "https://accounts.google.com:444/o/oauth2/auth?\(gClient)&\(gRedirect)",
+  "https://accounts.google.com@evil.com/o/oauth2/auth?\(gClient)&\(gRedirect)", "https://x@accounts.google.com/o/oauth2/auth?\(gClient)&\(gRedirect)",
+  "javascript:alert(1)//https://accounts.google.com/o/oauth2/auth?\(gClient)&\(gRedirect)",
+  "https://accounts.google.com/o/oauth2/v2/auth?\(gClient)&\(gRedirect)", "https://accounts.google.com/o/oauth2/auth/?\(gClient)&\(gRedirect)",
+  "https://accounts.google.com/o/oauth2/%61uth?\(gClient)&\(gRedirect)", "https://accounts.google.com/signin?\(gClient)&\(gRedirect)",
+  "\(gPath)?client_id=1234.apps.googleusercontent.com&\(gRedirect)", "\(gPath)?\(gRedirect)",
+  "\(gPath)?\(gClient)&\(gClient.replacingOccurrences(of: "325", with: "999"))&\(gRedirect)",
+  "\(gPath)?\(gClient)&redirect_uri=https%3A%2F%2Fevil.com%2Fauthcode.html", "\(gPath)?\(gClient)",
+  "\(gPath)?\(gClient)&redirect_uri=http%3A%2F%2Flocalhost%3A8085%2F", "\(gPath)?\(gClient)&\(gRedirect)&\(gRedirect)x", "\(gPath)?\(gClient)&\(gRedirect)&\(gRedirect)", "\(gPath)?\(gClient)&\(gClient)&\(gRedirect)",
+  "\(gPath)?\(gClient)&\(gRedirect)#frag", "\(gPath)?\(gClient)&\(gRedirect) y", "\(gPath)?\(gClient)&\(gRedirect)\"><script>",
+] { precondition(reauthLink(bad) == nil, bad) }
+
+precondition(isAccount("antoni@smilingbowtie.com") && isAccount("a.b+c-d@x.co"))
+for bad in ["", "antoni", "a@b", "a b@c.com", "a@b.com\nx", "a@b.com --x", "@b.com"] { precondition(!isAccount(bad), bad) }
+let gcloudPy = "/opt/homebrew/Caskroom/gcloud-cli/latest/google-cloud-sdk/lib/gcloud.py auth login a@b.com --no-launch-browser"
+precondition(isReauthCommand(gcloudPy, "a@b.com") && isReauthCommand(gcloudPy + " --update-adc", "a@b.com"))
+precondition(isReauthCommand("bash /opt/homebrew/bin/gcloud auth login a@b.com --no-launch-browser", "a@b.com"))
+for (command, account) in [
+  (gcloudPy, "b.com"), (gcloudPy, "xa@b.com"), (gcloudPy.replacingOccurrences(of: "a@b.com", with: "a@b.com.evil.org"), "a@b.com"),
+  ("python fake.py auth login a@b.com --no-launch-browser", "a@b.com"), ("gcloud auth login a@b.com", "a@b.com"),
+  ("sleep 600", "a@b.com"), ("", "a@b.com"), (gcloudPy, ""),
+] { precondition(!isReauthCommand(command, account), command + " / " + account) }
+
+precondition(hostOK("mac.tail1.ts.net", "mac.tail1.ts.net") && hostOK("Mac.Tail1.TS.net:8443", "mac.tail1.ts.net"))
+for bad in [nil, "", "127.0.0.1:47816", "localhost", "evil.com", "mac.tail1.ts.net:80", "mac.tail1.ts.net.", "mac.tail1.ts.net.evil.com",
+            "evil.mac.tail1.ts.net", "mac.tail1.ts.net:8443:1"] as [String?] {
+  precondition(!hostOK(bad, "mac.tail1.ts.net"), bad ?? "nil")
 }
-precondition(reauthLink("https://accounts.google.com/x y") == nil && reauthLink("https://accounts.google.com.evil.com/x") == nil)
-precondition(reauthLink("https://accounts.google.com/x\"><script>")! == "https://accounts.google.com/x\"><script>")
+precondition(!hostOK("mac.tail1.ts.net", nil) && !hostOK("", ""))
+precondition(fetchSiteOK(nil) && fetchSiteOK("same-origin") && fetchSiteOK("none") && fetchSiteOK("Same-Origin"))
+precondition(!fetchSiteOK("cross-site") && !fetchSiteOK("same-site") && !fetchSiteOK(""))
 
 for good in ["4/0AeaYSHabc_def-ghi.jkl", "abcdefghij", String(repeating: "a", count: 255)] { precondition(isSignInCode(good), good) }
 for bad in ["", "abc", "123456789", String(repeating: "a", count: 256), "4/0Aea YSHabc", "4/0AeaYSHabc\n", "abcdefghij;rm", "abcdefghij&x=1",

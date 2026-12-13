@@ -47,14 +47,18 @@ enum Snapshot {
       ("approvals-ready", state(.agents) { $0.alertsOn = true; $0.approvalsOn = true }),
       ("approvals-last", state(.agents) {
         $0.alertsOn = true; $0.approvalsOn = true; $0.approvalsClaude = true
-        $0.approvalStatus = approvalStatusText(true, true, "Last: allowed git commit in my-repo \u{00B7} 5:02 PM")
+        $0.approvalStatus = approvalStatusText(true, true, nil, "Last: allowed git commit in my-repo \u{00B7} 5:02 PM")
       }),
       ("approvals-reauth", state(.agents) {
         $0.alertsOn = true; $0.approvalsOn = true; $0.reauth = true
-        $0.approvalStatus = approvalStatusText(true, true, signInLastText("antoni@smilingbowtie.com", true, "5:02 PM"))
+        $0.approvalStatus = approvalStatusText(true, true, nil, signInLastText("antoni@smilingbowtie.com", true, "5:02 PM"))
+      }),
+      ("approvals-serve-failed", state(.agents) {
+        $0.alertsOn = true; $0.approvalsOn = true
+        $0.approvalStatus = approvalStatusText(true, true, "serve config denied", nil)
       }),
       ("approvals-no-tailscale", state(.always) {
-        $0.alertsOn = true; $0.approvalsOn = true; $0.approvalStatus = approvalStatusText(false, true, nil)
+        $0.alertsOn = true; $0.approvalsOn = true; $0.approvalStatus = approvalStatusText(false, true, nil, nil)
       }),
       ("no-battery", state(.always) { $0.hasBattery = false; $0.thermal = .fair }),
     ]

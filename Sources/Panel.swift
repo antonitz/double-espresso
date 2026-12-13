@@ -22,7 +22,7 @@ final class PanelModel: ObservableObject {
   @Published var alertError: String?
   @Published var approvalsOn = false
   @Published var approvalsClaude = false
-  @Published var approvalStatus = approvalStatusText(true, true, nil)
+  @Published var approvalStatus = approvalStatusText(true, true, nil, nil)
   @Published var reauth = false
   var setMode: (Mode) -> Void = { _ in }
   var setTimer: (Int) -> Void = { _ in }
