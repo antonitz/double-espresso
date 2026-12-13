@@ -33,12 +33,12 @@ cat > "$PLIST" <<EOF
 EOF
 plutil -lint "$PLIST" >/dev/null
 echo "Installing watchdog (turns sleep back on if the app stops running)..."
-sudo install -d -m 755 -o root -g wheel /Library/PrivilegedHelperTools
+[ -d /Library/PrivilegedHelperTools ] || sudo install -d -m 1755 -o root -g wheel /Library/PrivilegedHelperTools
 sudo install -m 755 -o root -g wheel "$APP/Contents/Resources/watchdog.sh" "$HELPER"
 sudo install -m 644 -o root -g wheel "$PLIST" "$DAEMON"
 rm -f "$PLIST"
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
-sudo launchctl bootstrap system "$DAEMON"
+sudo launchctl bootstrap system "$DAEMON" || { sleep 1; sudo launchctl bootstrap system "$DAEMON"; }
 
 osascript -e 'tell application "System Events" to delete login item "Double Espresso"' >/dev/null 2>&1 || true
 osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"$APP\", hidden:false}" >/dev/null

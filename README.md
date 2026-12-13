@@ -27,7 +27,7 @@ cd double-espresso
 ./install.sh
 ```
 
-Setup asks for your password once to install a sudoers rule (see [Security](#security)).
+Setup asks for your password once to install a sudoers rule and a root watchdog (see [Security](#security)).
 
 ## Use
 
