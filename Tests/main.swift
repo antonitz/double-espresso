@@ -223,10 +223,15 @@ let endedNow = AlertState(mode: .off, working: 0, pausedHot: false, batteryOff: 
 precondition(alerts(coolNow, endedNow) == [Alert(title: "Timer ended", body: "Your Mac can sleep now.", priority: 3, tags: "alarm_clock")])
 precondition(alerts(nil, endedNow).isEmpty)
 precondition(alerts(hotNow, AlertState(mode: .always, working: 0, pausedHot: true, batteryOff: true, timerEnded: true)).count == 2)
-precondition(askAlert("abc", "/Users/x/My Proj\n") == Alert(
+precondition(askAlert("abc", "/Users/x/My Proj\n", "https://claude.ai/code") == Alert(
   title: "Claude Code needs permission", body: "In My Proj. Tap to answer in the Claude app.", priority: 4,
   tags: "raising_hand", click: "https://claude.ai/code"))
-precondition(askAlert("codex-abc", "") == Alert(title: "Codex needs permission", body: "In Session. Answer it at your Mac.", priority: 4, tags: "raising_hand"))
+precondition(askAlert("codex-abc", "", "") == Alert(title: "Codex needs permission", body: "In Session. Answer it at your Mac.", priority: 4, tags: "raising_hand"))
+let sessionRecords: [[String: Any]] = [["sessionId": "other", "bridgeSessionId": "session_01AAAAAAAAAAAAAAAAAAAAAA"], ["sessionId": "abc", "bridgeSessionId": "session_01WiwKoSTWRTKbpo2Y8gSxm9"], ["sessionId": "bad", "bridgeSessionId": "session_x/../evil"]]
+precondition(claudeSessionLink(sessionRecords, "abc") == "https://claude.ai/code/session_01WiwKoSTWRTKbpo2Y8gSxm9")
+precondition(claudeSessionLink(sessionRecords, "bad") == "https://claude.ai/code")
+precondition(claudeSessionLink(sessionRecords, "missing") == "https://claude.ai/code")
+precondition(claudeSessionLink([["sessionId": "abc"]], "abc") == "https://claude.ai/code")
 var claudeOldAsk = claudeFull
 claudeOldAsk["Notification"] = [["hooks": [["type": "command", "command": "sh '\(p)' ask"]]]]
 precondition(hookState(["hooks": claudeOldAsk], p, claudeHooks) == .partial)

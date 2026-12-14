@@ -236,6 +236,13 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     return result.rows
   }
 
+  func claudeSessions() -> [[String: Any]] {
+    let dir = homeDir + "/.claude/sessions"
+    return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".json") }.compactMap { name in
+      FileHandle(forReadingAtPath: dir + "/" + name).flatMap { (try? JSONSerialization.jsonObject(with: $0.readData(ofLength: 65536))) as? [String: Any] }
+    }
+  }
+
   func asks() -> [Alert] {
     let fm = FileManager.default
     let dir = stateDir + "/asks"
@@ -243,7 +250,8 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
       let path = dir + "/" + name
       defer { try? fm.removeItem(atPath: path) }
       guard (try? fm.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeRegular else { return nil }
-      return askAlert(name, (try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
+      let cwd = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+      return askAlert(name, cwd, name.hasPrefix("codex-") ? "" : claudeSessionLink(claudeSessions(), name))
     }
     return Array(found.prefix(5))
   }

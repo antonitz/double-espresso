@@ -277,14 +277,22 @@ let alerts = { (before: AlertState?, after: AlertState) -> [Alert] in
   return result
 }
 
-let askAlert = { (id: String, cwd: String) -> Alert in
+let claudeSessionLink = { (records: [[String: Any]], sessionId: String) -> String in
+  let remote = records.first { $0["sessionId"] as? String == sessionId }?["bridgeSessionId"] as? String
+  guard let remote = remote, remote.range(of: "^session_[A-Za-z0-9]{10,64}$", options: .regularExpression) != nil else {
+    return "https://claude.ai/code"
+  }
+  return "https://claude.ai/code/" + remote
+}
+
+let askAlert = { (id: String, cwd: String, link: String) -> Alert in
   let folder = sessionName(cwd.trimmingCharacters(in: .whitespacesAndNewlines))
   if id.hasPrefix("codex-") {
     return Alert(title: "Codex needs permission", body: "In \(folder). Answer it at your Mac.", priority: 4, tags: "raising_hand")
   }
   return Alert(
     title: "Claude Code needs permission", body: "In \(folder). Tap to answer in the Claude app.", priority: 4,
-    tags: "raising_hand", click: "https://claude.ai/code")
+    tags: "raising_hand", click: link)
 }
 
 let ntfyTopic = { (bytes: [UInt8]) -> String in
