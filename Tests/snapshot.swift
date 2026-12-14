@@ -51,7 +51,7 @@ enum Snapshot {
       }),
       ("approvals-reauth", state(.agents) {
         $0.alertsOn = true; $0.approvalsOn = true; $0.reauth = true
-        $0.approvalStatus = approvalStatusText(true, true, nil, signInLastText("antoni@smilingbowtie.com", true, "5:02 PM"))
+        $0.approvalStatus = approvalStatusText(true, true, nil, signInLastText("you@example.com", true, "5:02 PM"))
       }),
       ("approvals-serve-failed", state(.agents) {
         $0.alertsOn = true; $0.approvalsOn = true

@@ -27,7 +27,7 @@ precondition(decide(.always, false, 100, true, 0, false) == Decision(block: fals
 precondition(decide(.off, false, 100, true, 0, false).status == "Off")
 precondition(decide(.always, true, 10, true, 0, false).mode == .off)
 
-precondition(sessionName("/Users/a/Projects/wreckon") == "wreckon")
+precondition(sessionName("/Users/a/Projects/my-project") == "my-project")
 precondition(sessionName("/Users/a/My Proj/") == "My Proj")
 precondition(sessionName("") == "Session")
 precondition(sessionName("/") == "Session")
@@ -78,13 +78,13 @@ let now = Date()
 let rows = sessionRows([
   ("fresh", "/a/young", nil, now.addingTimeInterval(-1799)),
   ("stale", "/a/old", nil, now.addingTimeInterval(-1800)),
-  ("trim", "  /a/b/wreckon\n", now.addingTimeInterval(-3600), now.addingTimeInterval(-10)),
+  ("trim", "  /a/b/my-project\n", now.addingTimeInterval(-3600), now.addingTimeInterval(-10)),
   ("codex-9", "/a/cx", nil, now.addingTimeInterval(-5)),
 ], now)
 precondition(rows.stale == ["stale"])
 precondition(rows.rows.map(\.id) == ["trim", "fresh", "codex-9"])
 precondition(rows.rows.map(\.agent) == ["Claude", "Claude", "Codex"])
-precondition(rows.rows[0].name == "wreckon" && rows.rows[0].age == 3600)
+precondition(rows.rows[0].name == "my-project" && rows.rows[0].age == 3600)
 precondition(rows.rows[1].name == "young" && rows.rows[1].age == 1799)
 
 precondition(steamLevel(.off, false) == 0)
@@ -141,7 +141,7 @@ let claudeInstall: [String: Any] = ["hooks": [
 ]]
 precondition(hookState(claudeInstall, p, claudeHooks) == .partial)
 var claudeFull = claudeInstall["hooks"] as! [String: Any]
-claudeFull["Notification"] = [["hooks": [["type": "command", "command": "sh '\(p)' ask"]]]]
+claudeFull["Notification"] = [["matcher": "permission_prompt", "hooks": [["type": "command", "command": "sh '\(p)' ask"]]]]
 precondition(hookState(["hooks": claudeFull], p, claudeHooks) == .complete)
 precondition(hookState(addingHooks(claudeInstall, p, claudeHooks), p, claudeHooks) == .complete)
 precondition(hookState(claudeInstall, p, codexHooks) == .none)
@@ -223,8 +223,15 @@ let endedNow = AlertState(mode: .off, working: 0, pausedHot: false, batteryOff: 
 precondition(alerts(coolNow, endedNow) == [Alert(title: "Timer ended", body: "Your Mac can sleep now.", priority: 3, tags: "alarm_clock")])
 precondition(alerts(nil, endedNow).isEmpty)
 precondition(alerts(hotNow, AlertState(mode: .always, working: 0, pausedHot: true, batteryOff: true, timerEnded: true)).count == 2)
-precondition(askAlert("abc", "/Users/x/My Proj\n") == Alert(title: "Claude Code needs your input", body: "In My Proj.", priority: 4, tags: "raising_hand"))
-precondition(askAlert("codex-abc", "").title == "Codex needs your input" && askAlert("codex-abc", "").body == "In Session.")
+precondition(askAlert("abc", "/Users/x/My Proj\n") == Alert(
+  title: "Claude Code needs permission", body: "In My Proj. Tap to answer in the Claude app.", priority: 4,
+  tags: "raising_hand", click: "https://claude.ai/code"))
+precondition(askAlert("codex-abc", "") == Alert(title: "Codex needs permission", body: "In Session. Answer it at your Mac.", priority: 4, tags: "raising_hand"))
+var claudeOldAsk = claudeFull
+claudeOldAsk["Notification"] = [["hooks": [["type": "command", "command": "sh '\(p)' ask"]]]]
+precondition(hookState(["hooks": claudeOldAsk], p, claudeHooks) == .partial)
+let claudeNarrowed = addingHooks(["hooks": claudeOldAsk], p, claudeHooks)["hooks"] as! [String: [[String: Any]]]
+precondition(claudeNarrowed["Notification"]!.count == 1 && claudeNarrowed["Notification"]![0]["matcher"] as? String == "permission_prompt")
 
 precondition(ntfyTopic([UInt8](repeating: 0, count: 16)) == "de-" + String(repeating: "a", count: 26))
 precondition(ntfyTopic([UInt8](repeating: 255, count: 16)) == "de-" + String(repeating: "7", count: 25) + "4")
@@ -386,7 +393,7 @@ for bad in [
   "\(gPath)?\(gClient)&\(gRedirect)#frag", "\(gPath)?\(gClient)&\(gRedirect) y", "\(gPath)?\(gClient)&\(gRedirect)\"><script>",
 ] { precondition(reauthLink(bad) == nil, bad) }
 
-precondition(isAccount("antoni@smilingbowtie.com") && isAccount("a.b+c-d@x.co"))
+precondition(isAccount("you@example.com") && isAccount("a.b+c-d@x.co"))
 for bad in ["", "antoni", "a@b", "a b@c.com", "a@b.com\nx", "a@b.com --x", "@b.com"] { precondition(!isAccount(bad), bad) }
 let gcloudPy = "/opt/homebrew/Caskroom/gcloud-cli/latest/google-cloud-sdk/lib/gcloud.py auth login a@b.com --no-launch-browser"
 precondition(isReauthCommand(gcloudPy, "a@b.com") && isReauthCommand(gcloudPy + " --update-adc", "a@b.com"))
@@ -437,7 +444,7 @@ precondition(signInLogLine(Date(timeIntervalSince1970: 0), "me@example.com", tru
   == "1970-01-01T00:00:00Z\tgcloud sign-in\tme@example.com\tsigned in\tme@example.com\n")
 precondition(signInLogLine(Date(timeIntervalSince1970: 0), "a\tb", false, "m").split(separator: "\t").count == 5)
 precondition(signInLogLine(Date(timeIntervalSince1970: 0), "a", false, "m").contains("\tfailed\t"))
-precondition(signInLastText("antoni@example.com", true, "5:02 PM") == "Last: signed in antoni@example.com \u{00B7} 5:02 PM")
+precondition(signInLastText("you@example.com", true, "5:02 PM") == "Last: signed in you@example.com \u{00B7} 5:02 PM")
 precondition(signInLastText("a@b.c", false, "5:02 PM") == "Last: sign-in failed for a@b.c \u{00B7} 5:02 PM")
 
 print("All tests passed")

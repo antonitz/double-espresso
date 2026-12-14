@@ -54,7 +54,7 @@ Click the cup (either button) to open the panel. Click outside it or press Esc t
 Turn on "Send alerts to my phone" in the panel to get a push notification through [ntfy](https://ntfy.sh) when:
 
 - all agents are done (in "While an agent is working" mode);
-- Claude Code or Codex needs your input (this uses one extra hook per agent);
+- Claude Code or Codex needs permission (this uses one extra hook per agent). Tapping a Claude Code alert opens the Claude app, where you answer it;
 - Double Espresso paused because the Mac is hot;
 - it turned itself off because the battery is below 15%;
 - an "Always" timer ended.

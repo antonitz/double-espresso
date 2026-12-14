@@ -172,7 +172,7 @@ let claudeHooks = HookTarget(
   name: "Claude Code", path: "/.claude/settings.json", arg: "", note: "",
   entries: [
     ("UserPromptSubmit", nil, "start", nil), ("PreToolUse", "*", "start", nil),
-    ("Stop", nil, "stop", nil), ("SessionEnd", nil, "stop", nil), ("Notification", nil, "ask", nil),
+    ("Stop", nil, "stop", nil), ("SessionEnd", nil, "stop", nil), ("Notification", "permission_prompt", "ask", nil),
   ])
 
 let codexHooks = HookTarget(
@@ -193,16 +193,18 @@ let hookCommand = { (hookPath: String, target: HookTarget, action: String) -> St
   "sh '\(hookPath)' \(action)\(target.arg)"
 }
 
+let hookCurrent = { (group: [String: Any], command: String, matcher: String?, timeout: Int?) -> Bool in
+  group["matcher"] as? String == matcher && (group["hooks"] as? [[String: Any]] ?? []).contains {
+    $0["command"] as? String == command && $0["timeout"] as? Int == timeout
+  }
+}
+
 let hookState = { (settings: [String: Any], hookPath: String, target: HookTarget) -> HookState in
   let hooks = settings["hooks"] as? [String: Any] ?? [:]
   let present = target.entries.filter { entry in
     let command = hookCommand(hookPath, target, entry.action)
     let groups = hooks[entry.event] as? [[String: Any]] ?? []
-    return groups.contains { group in
-      (group["hooks"] as? [[String: Any]] ?? []).contains {
-        $0["command"] as? String == command && $0["timeout"] as? Int == entry.timeout
-      }
-    }
+    return groups.contains { hookCurrent($0, command, entry.matcher, entry.timeout) }
   }.count
   return present == target.entries.count ? .complete : present == 0 ? .none : .partial
 }
@@ -219,12 +221,7 @@ let addingHooks = { (settings: [String: Any], hookPath: String, target: HookTarg
   for entry in target.entries {
     let command = hookCommand(hookPath, target, entry.action)
     let groups = hooks[entry.event] as? [[String: Any]] ?? []
-    let current = groups.contains { group in
-      (group["hooks"] as? [[String: Any]] ?? []).contains {
-        $0["command"] as? String == command && $0["timeout"] as? Int == entry.timeout
-      }
-    }
-    if current { continue }
+    if groups.contains(where: { hookCurrent($0, command, entry.matcher, entry.timeout) }) { continue }
     let kept = (removingHooks(["hooks": [entry.event: groups]])["hooks"] as? [String: Any])?[entry.event] as? [[String: Any]] ?? []
     var hook: [String: Any] = ["type": "command", "command": command]
     if let timeout = entry.timeout { hook["timeout"] = timeout }
@@ -281,8 +278,13 @@ let alerts = { (before: AlertState?, after: AlertState) -> [Alert] in
 }
 
 let askAlert = { (id: String, cwd: String) -> Alert in
-  let agent = id.hasPrefix("codex-") ? "Codex" : "Claude Code"
-  return Alert(title: "\(agent) needs your input", body: "In \(sessionName(cwd.trimmingCharacters(in: .whitespacesAndNewlines))).", priority: 4, tags: "raising_hand")
+  let folder = sessionName(cwd.trimmingCharacters(in: .whitespacesAndNewlines))
+  if id.hasPrefix("codex-") {
+    return Alert(title: "Codex needs permission", body: "In \(folder). Answer it at your Mac.", priority: 4, tags: "raising_hand")
+  }
+  return Alert(
+    title: "Claude Code needs permission", body: "In \(folder). Tap to answer in the Claude app.", priority: 4,
+    tags: "raising_hand", click: "https://claude.ai/code")
 }
 
 let ntfyTopic = { (bytes: [UInt8]) -> String in
